@@ -1,0 +1,528 @@
+import 'dart:io';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:zenba/screens/history_screen.dart';
+import 'screens/create_game_screen.dart';
+import 'screens/join_game_screen.dart';
+import 'screens/lobby_screen.dart';
+import 'screens/game_screen.dart';
+import 'utils/translations.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  runApp(const MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Zenba',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        fontFamily: 'Roboto',
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0F1219),
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: const MainMenuScreen(),
+    );
+  }
+}
+
+class MainMenuScreen extends StatefulWidget {
+  const MainMenuScreen({super.key});
+
+  @override
+  State<MainMenuScreen> createState() => _MainMenuScreenState();
+}
+
+class _MainMenuScreenState extends State<MainMenuScreen> {
+  final TextEditingController _nameController = TextEditingController();
+  bool _isCheckingSession = true;
+  String _currentLang = 'en'; // Idioma per defecte
+
+  @override
+  void initState() {
+    super.initState();
+    _initSettings();
+  }
+
+  Future<void> _initSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    // 1. Lògica d'idioma
+    String? savedLang = prefs.getString('language');
+    if (savedLang == null) {
+      // Primer cop: detectem idioma del dispositiu
+      String deviceLang = Platform.localeName.split(
+        '_',
+      )[0]; // ex: "es" de "es_ES"
+      if (Translations.languages.contains(deviceLang)) {
+        savedLang = deviceLang;
+      } else {
+        savedLang = 'en';
+      }
+      await prefs.setString('language', savedLang);
+    }
+
+    setState(() => _currentLang = savedLang!);
+
+    // 2. Carregar dades de sessió (el teu codi original)
+    _nameController.text = prefs.getString('userName') ?? '';
+
+    String? savedGameId = prefs.getString('currentGameId');
+    String? savedUser = prefs.getString('currentUserName');
+
+    if (savedGameId != null && savedUser != null) {
+      final doc = await FirebaseFirestore.instance
+          .collection('games')
+          .doc(savedGameId)
+          .get();
+
+      if (doc.exists) {
+        final data = doc.data() as Map<String, dynamic>;
+        String status = data['status'];
+        bool isCreator = data['creator'] == savedUser;
+        setState(() => _isCheckingSession = false);
+        if (mounted) {
+          _showReconnectionDialog(savedGameId, savedUser, isCreator, status);
+        }
+        return;
+      } else {
+        await prefs.remove('currentGameId');
+        await prefs.remove('currentUserName');
+      }
+    }
+    setState(() => _isCheckingSession = false);
+  }
+
+  // --- POPUP D'IDIOMES ---
+  void _showLanguageSelector() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E2433),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          Translations.getText('lang_title', _currentLang),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Color.fromARGB(255, 255, 255, 255),
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildLangOption('English', 'en'),
+            _buildLangOption('Español', 'es'),
+            _buildLangOption('Français', 'fr'),
+            _buildLangOption('Deutsch', 'de'),
+            _buildLangOption('Italiano', 'it'),
+            _buildLangOption('Português', 'pt'),
+            _buildLangOption('Català', 'ca'),
+            _buildLangOption('中文', 'zh'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLangOption(String label, String code) {
+    bool isSelected = _currentLang == code;
+    return ListTile(
+      title: Text(
+        label,
+        style: TextStyle(color: isSelected ? Colors.cyanAccent : Colors.white),
+      ),
+      trailing: isSelected
+          ? const Icon(Icons.check_circle, color: Colors.cyanAccent)
+          : null,
+      onTap: () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('language', code);
+        setState(() => _currentLang = code);
+        Navigator.pop(context);
+      },
+    );
+  }
+
+  void _showReconnectionDialog(
+    String gameId,
+    String user,
+    bool isCreator,
+    String status,
+  ) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E2433),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          Translations.getText('dialog_title', _currentLang),
+          style: const TextStyle(
+            color: Colors.cyanAccent,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Text(
+          Translations.getText('dialog_body', _currentLang),
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.remove('currentGameId');
+              await FirebaseFirestore.instance
+                  .collection('games')
+                  .doc(gameId)
+                  .update({
+                    'players': FieldValue.arrayRemove([user]),
+                  });
+              if (!mounted) return;
+              Navigator.pop(context);
+            },
+            child: Text(
+              Translations.getText('dialog_no', _currentLang),
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent),
+            onPressed: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => status == 'waiting'
+                      ? LobbyScreen(
+                          gameId: gameId,
+                          isCreator: isCreator,
+                          userName: user,
+                        )
+                      : GameScreen(
+                          gameId: gameId,
+                          userName: user,
+                          isCreator: isCreator,
+                        ),
+                ),
+              );
+            },
+            child: Text(
+              Translations.getText('dialog_yes', _currentLang),
+              style: const TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveName(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('userName', name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isCheckingSession) {
+      return const Scaffold(
+        backgroundColor: Color(0xFF0F1219),
+        body: Center(
+          child: CircularProgressIndicator(color: Colors.cyanAccent),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F1219),
+      resizeToAvoidBottomInset: false,
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          color: Color(0xFF0F1219),
+          image: DecorationImage(
+            image: AssetImage('assets/zenba_pattern.png'),
+            repeat: ImageRepeat.repeat,
+            scale: 2.0,
+            opacity: 0.05,
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              // --- BOTÓ D'IDIOMA (TOP RIGHT) ---
+              Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 20, top: 10),
+                  child: IconButton(
+                    icon: const Icon(
+                      Icons.language_rounded,
+                      color: Color.fromARGB(255, 141, 141, 141),
+                      size: 28,
+                    ),
+                    onPressed: _showLanguageSelector,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 40),
+                  child: Column(
+                    children: [
+                      const Spacer(flex: 1),
+                      Image.asset('assets/logo.png', height: 120),
+                      const SizedBox(height: 50),
+                      _buildNameInput(),
+                      const SizedBox(height: 40),
+                      _buildMainButton(
+                        text: Translations.getText('btn_create', _currentLang),
+                        icon: Icons.add_rounded,
+                        color: Colors.orange.shade700,
+                        onPressed: () => _navigateTo(
+                          context,
+                          (name) => CreateGameScreen(userName: name),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      _buildMainButton(
+                        text: Translations.getText('btn_join', _currentLang),
+                        icon: Icons.qr_code_scanner_rounded,
+                        color: Colors.white.withOpacity(0.05),
+                        isOutlined: true,
+                        onPressed: () => _navigateTo(
+                          context,
+                          (name) => JoinGameScreen(userName: name),
+                        ),
+                      ),
+                      const SizedBox(height: 30),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _buildSmallButton(
+                            icon: Icons.history_rounded,
+                            label: Translations.getText(
+                              'label_history',
+                              _currentLang,
+                            ),
+                            onPressed: () => _navigateTo(
+                              context,
+                              (name) => HistoryScreen(
+                                userName: name,
+                                userId:
+                                    FirebaseAuth.instance.currentUser?.uid ??
+                                    "",
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 40),
+                          _buildSmallButton(
+                            icon: Icons.power_settings_new_rounded,
+                            label: Translations.getText(
+                              'label_exit',
+                              _currentLang,
+                            ),
+                            color: Colors.redAccent.withOpacity(0.2),
+                            iconColor: Colors.redAccent,
+                            onPressed: () => exit(0),
+                          ),
+                        ],
+                      ),
+                      const Spacer(flex: 3),
+                    ],
+                  ),
+                ),
+              ),
+              _buildFooter(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNameInput() {
+    return Container(
+      height: 60,
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          TextField(
+            controller: _nameController,
+            textAlign: TextAlign.center,
+            maxLength: 15,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+            onChanged: (value) => _saveName(value),
+            decoration: InputDecoration(
+              counterText: "",
+              hintText: Translations.getText('hint_name', _currentLang),
+              hintStyle: TextStyle(
+                color: Colors.white.withOpacity(0.2),
+                fontSize: 14,
+                letterSpacing: 2,
+              ),
+              border: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 50),
+            ),
+          ),
+          Positioned(
+            right: 15,
+            child: Icon(
+              Icons.edit_rounded,
+              color: Colors.white.withOpacity(0.3),
+              size: 20,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainButton({
+    required String text,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onPressed,
+    bool isOutlined = false,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      height: 60,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 24),
+        label: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.5,
+          ),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: isOutlined ? Colors.transparent : color,
+          foregroundColor: Colors.white,
+          elevation: isOutlined ? 0 : 8,
+          shadowColor: color.withOpacity(0.5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: isOutlined
+                ? const BorderSide(color: Colors.white10)
+                : BorderSide.none,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSmallButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    Color? color,
+    Color? iconColor,
+  }) {
+    return Column(
+      children: [
+        IconButton.filled(
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            backgroundColor: color ?? Colors.white.withOpacity(0.05),
+            fixedSize: const Size(56, 56),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+          ),
+          icon: Icon(icon, color: iconColor ?? Colors.cyanAccent),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          label.toUpperCase(),
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.4),
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFooter() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Image.asset('assets/logo.png', height: 18),
+          const SizedBox(width: 8),
+          Text(
+            "© 2025 RUMBA STUDIOS. ALL RIGHTS RESERVED.",
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.3),
+              fontSize: 9,
+              letterSpacing: 0.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _navigateTo(
+    BuildContext context,
+    Widget Function(String) screenBuilder,
+  ) {
+    final nombre = _nameController.text.trim();
+    if (nombre.isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => screenBuilder(nombre)),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            Translations.getText('snack_error', _currentLang),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          backgroundColor: Colors.pinkAccent,
+          behavior: SnackBarBehavior.floating,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+          margin: EdgeInsets.zero,
+        ),
+      );
+    }
+  }
+}
