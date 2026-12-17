@@ -10,31 +10,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // Clase helper para responsive design
 class ResponsiveHelper {
-  late final Size _screenSize;
+  late final double width;
+  late final double height;
 
-  ResponsiveHelper(BuildContext context) {
-    _screenSize = MediaQuery.of(context).size;
+  ResponsiveHelper(BuildContext context, {BoxConstraints? constraints}) {
+    final media = MediaQuery.of(context);
+    final bool hasValidConstraints =
+        constraints != null &&
+        constraints.hasBoundedWidth &&
+        constraints.hasBoundedHeight &&
+        constraints.maxWidth.isFinite &&
+        constraints.maxHeight.isFinite;
+    final Size size = hasValidConstraints ? constraints.biggest : media.size;
+    width = size.width;
+    height = size.height;
   }
 
-  // Getters básicos
-  double get width => _screenSize.width;
-  double get height => _screenSize.height;
+  // Breakpoints
+  bool get isCompact => width < 360 || height < 600;
+  bool get isTablet => width >= 600;
 
-  // Responsive scaling basado en ancho de pantalla
-  // Base: 375px (iPhone SE/8)
-  double scale(double size) {
-    return size * (width / 375);
-  }
+  // Escala limitada per evitar que els elements creixin o s'encongeixin massa
+  double get widthScale => (width / 375).clamp(0.85, 1.15).toDouble();
+  double get heightScale => (height / 812).clamp(0.82, 1.15).toDouble();
 
-  // Responsive spacing
-  double spacing(double base) => scale(base);
+  double scale(double size) => size * widthScale;
 
-  // Tamaños de fuente responsivos
+  double verticalScale(double size) => size * heightScale;
+
+  // Espaiat adaptat a l'espai disponible
+  double spacing(double base) => verticalScale(base);
+
+  // Tamaños de fuente responsivos amb límits
   double fontSize(double base) {
-    return scale(base).clamp(base * 0.8, base * 1.3);
+    return (base * widthScale).clamp(base * 0.85, base * 1.15).toDouble();
   }
 
-  // Padding responsivo
+  // Padding responsiu (horitzontal per amplada, vertical per alçada)
   EdgeInsets padding({
     double? all,
     double? horizontal,
@@ -47,8 +59,8 @@ class ResponsiveHelper {
     return EdgeInsets.only(
       left: scale(left ?? horizontal ?? all ?? 0),
       right: scale(right ?? horizontal ?? all ?? 0),
-      top: scale(top ?? vertical ?? all ?? 0),
-      bottom: scale(bottom ?? vertical ?? all ?? 0),
+      top: verticalScale(top ?? vertical ?? all ?? 0),
+      bottom: verticalScale(bottom ?? vertical ?? all ?? 0),
     );
   }
 }
@@ -929,8 +941,9 @@ class _GameScreenState extends State<GameScreen> {
     Question currentQuestion,
     int currentIndex,
     List<dynamic> currentOrder,
-    ResponsiveHelper rh,
-  ) {
+    ResponsiveHelper rh, {
+    required bool compact,
+  }) {
     bool can5050 =
         !(playerData['wildcard5050Used'] ?? false) && !_wildcard5050Active;
     bool canSecondChance =
@@ -939,8 +952,18 @@ class _GameScreenState extends State<GameScreen> {
     bool canSkip =
         !(playerData['wildcardSkipUsed'] ?? false) && !_wildcardSkipActive;
 
+    final double gap = rh.spacing(compact ? 6 : 12);
+    final double buttonMinHeight = compact ? 44 : 46;
+    final EdgeInsets buttonPadding = compact
+        ? const EdgeInsets.symmetric(vertical: 8, horizontal: 8)
+        : rh.padding(vertical: 12);
+    final double iconSize = rh.scale(compact ? 16 : 18);
+    final double labelSize = rh.fontSize(compact ? 11 : 12);
+
     return Padding(
-      padding: rh.padding(horizontal: 24, vertical: 10),
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+          : rh.padding(horizontal: 24, vertical: 10),
       child: Column(
         children: [
           Row(
@@ -958,25 +981,29 @@ class _GameScreenState extends State<GameScreen> {
                           _fs.useWildcard5050(widget.gameId, widget.userName);
                         }
                       : null,
-                  icon: Icon(Icons.check_box_outline_blank, size: rh.scale(18)),
+                  icon: Icon(
+                    Icons.check_box_outline_blank,
+                    size: iconSize,
+                  ),
                   label: Text(
                     "50/50",
                     style: TextStyle(
-                      fontSize: rh.fontSize(12),
+                      fontSize: labelSize,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: can5050 ? Colors.purple : Colors.grey,
                     foregroundColor: Colors.white,
-                    padding: rh.padding(vertical: 12),
+                    minimumSize: Size(0, buttonMinHeight),
+                    padding: buttonPadding,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(rh.scale(12)),
                     ),
                   ),
                 ),
               ),
-              SizedBox(width: rh.spacing(12)),
+              SizedBox(width: gap),
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: canSecondChance
@@ -996,11 +1023,11 @@ class _GameScreenState extends State<GameScreen> {
                           );
                         }
                       : null,
-                  icon: Icon(Icons.preview, size: rh.scale(18)),
+                  icon: Icon(Icons.preview, size: iconSize),
                   label: Text(
                     "2ª",
                     style: TextStyle(
-                      fontSize: rh.fontSize(12),
+                      fontSize: labelSize,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -1009,7 +1036,8 @@ class _GameScreenState extends State<GameScreen> {
                         ? Colors.amber
                         : Colors.grey,
                     foregroundColor: Colors.white,
-                    padding: rh.padding(vertical: 12),
+                    minimumSize: Size(0, buttonMinHeight),
+                    padding: buttonPadding,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(rh.scale(12)),
                     ),
@@ -1018,7 +1046,7 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ],
           ),
-          SizedBox(height: rh.spacing(12)),
+          SizedBox(height: gap),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
@@ -1031,18 +1059,19 @@ class _GameScreenState extends State<GameScreen> {
                       _showCategorySelector(currentIndex, currentOrder);
                     }
                   : null,
-              icon: Icon(Icons.skip_next, size: rh.scale(18)),
+              icon: Icon(Icons.skip_next, size: iconSize),
               label: Text(
                 Translations.getText('skip_question', _currentLang),
                 style: TextStyle(
-                  fontSize: rh.fontSize(12),
+                  fontSize: labelSize,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: canSkip ? Colors.teal : Colors.grey,
                 foregroundColor: Colors.white,
-                padding: rh.padding(vertical: 12),
+                minimumSize: Size(0, buttonMinHeight),
+                padding: buttonPadding,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(rh.scale(12)),
                 ),
@@ -1054,28 +1083,34 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _build4OptionsView(Question q, ResponsiveHelper rh) {
-    return Padding(
-      padding: rh.padding(horizontal: 24),
+  Widget _build4OptionsView(
+    Question q,
+    ResponsiveHelper rh, {
+    required bool compact,
+  }) {
+    return SingleChildScrollView(
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 12)
+          : rh.padding(horizontal: 24),
       child: Column(
         children: [
           Text(
             "COMODÍN 50/50 ACTIVADO",
             style: TextStyle(
               color: Colors.purple,
-              fontSize: rh.fontSize(14),
+              fontSize: rh.fontSize(compact ? 12 : 14),
               fontWeight: FontWeight.bold,
               letterSpacing: 1.5,
             ),
           ),
-          SizedBox(height: rh.spacing(20)),
+          SizedBox(height: rh.spacing(compact ? 10 : 20)),
           ..._fourOptions.asMap().entries.map((entry) {
             int idx = entry.key;
             double value = entry.value;
             bool isSelected = _selectedOption == value;
 
             return Container(
-              margin: EdgeInsets.only(bottom: rh.spacing(12)),
+              margin: EdgeInsets.only(bottom: rh.spacing(compact ? 6 : 12)),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(rh.scale(15)),
                 border: Border.all(
@@ -1084,9 +1119,11 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ),
               child: ListTile(
+                dense: compact,
+                visualDensity: compact ? VisualDensity.compact : null,
                 leading: Container(
-                  width: rh.scale(40),
-                  height: rh.scale(40),
+                  width: rh.scale(compact ? 32 : 40),
+                  height: rh.scale(compact ? 32 : 40),
                   decoration: BoxDecoration(
                     color: isSelected ? Colors.purple : Colors.white10,
                     shape: BoxShape.circle,
@@ -1097,7 +1134,7 @@ class _GameScreenState extends State<GameScreen> {
                       style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
-                        fontSize: rh.fontSize(18),
+                        fontSize: rh.fontSize(compact ? 14 : 18),
                       ),
                     ),
                   ),
@@ -1106,7 +1143,7 @@ class _GameScreenState extends State<GameScreen> {
                   "${_formatValue(value)} ${q.units}",
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: rh.fontSize(20),
+                    fontSize: rh.fontSize(compact ? 16 : 20),
                     fontWeight: isSelected
                         ? FontWeight.bold
                         : FontWeight.normal,
@@ -1130,7 +1167,7 @@ class _GameScreenState extends State<GameScreen> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final rh = ResponsiveHelper(context);
+        final rh = ResponsiveHelper(context, constraints: constraints);
 
         return PopScope(
           canPop: _allowPop,
@@ -1374,6 +1411,120 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  Widget _buildChip(
+    String text, {
+    required Color color,
+    required bool compact,
+    required ResponsiveHelper rh,
+  }) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 10 : rh.scale(16),
+        vertical: compact ? 4 : rh.scale(6),
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(rh.scale(20)),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: rh.fontSize(compact ? 10 : 12),
+          fontWeight: FontWeight.bold,
+          letterSpacing: compact ? 0.6 : 1.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuestionCard(
+    Question currentQuestion,
+    ResponsiveHelper rh, {
+    required bool compact,
+  }) {
+    final double progress = ((20 - _answerSeconds) / 20)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final Color timerColor = _answerSeconds > 5
+        ? Colors.cyanAccent
+        : Colors.redAccent;
+    final double questionFontSize = rh.fontSize(
+      compact
+          ? (currentQuestion.text.length > 70 ? 13 : 15)
+          : (currentQuestion.text.length > 80 ? 17 : 20),
+    );
+    final Widget timer = SizedBox(
+      width: compact ? 44.0 : rh.scale(62),
+      height: compact ? 44.0 : rh.scale(62),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox.expand(
+            child: CircularProgressIndicator(
+              value: progress,
+              strokeWidth: compact ? 4 : 6,
+              backgroundColor: Colors.white10,
+              valueColor: AlwaysStoppedAnimation<Color>(timerColor),
+            ),
+          ),
+          Text(
+            "$_answerSeconds",
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: rh.fontSize(compact ? 15 : 21),
+            ),
+          ),
+        ],
+      ),
+    );
+    final Widget questionText = Text(
+      currentQuestion.text.toUpperCase(),
+      textAlign: compact ? TextAlign.left : TextAlign.center,
+      style: TextStyle(
+        fontSize: questionFontSize,
+        fontWeight: FontWeight.w800,
+        color: Colors.white,
+        height: compact ? 1.2 : 1.3,
+      ),
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(compact ? 12.0 : rh.scale(20)),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.12),
+            Colors.white.withValues(alpha: 0.04),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(rh.scale(compact ? 18 : 24)),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: compact
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                timer,
+                const SizedBox(width: 10),
+                Expanded(child: questionText),
+              ],
+            )
+          : Column(
+              children: [
+                timer,
+                SizedBox(height: rh.spacing(14)),
+                questionText,
+              ],
+            ),
+    );
+  }
+
   Widget _buildQuestionView(
     Question currentQuestion,
     int currentIndex,
@@ -1383,265 +1534,271 @@ class _GameScreenState extends State<GameScreen> {
     ResponsiveHelper rh,
   ) {
     return SafeArea(
-      child: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: rh.padding(horizontal: 24),
-              child: Column(
-                children: [
-                  SizedBox(height: rh.spacing(10)),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final bool compact =
+              constraints.maxHeight < 640 || constraints.maxWidth < 360;
+          final double horizontalPadding = compact ? 12 : rh.scale(24);
+          final double confirmHeight = compact
+              ? 48.0
+              : rh.scale(58).clamp(52.0, 62.0).toDouble();
+          final Color categoryColor = category["color"] as Color;
+
+          return Column(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                  child: Column(
                     children: [
-                      Container(
-                        padding: rh.padding(horizontal: 16, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(rh.scale(20)),
-                          border: Border.all(color: Colors.white10),
-                        ),
-                        child: Text(
-                          Translations.getText(
-                                'game_question_count',
-                                _currentLang,
-                              )
-                              .replaceAll('{curr}', '${currentIndex + 1}')
-                              .replaceAll('{total}', '${order.length}'),
-                          style: TextStyle(
+                      SizedBox(height: compact ? 4 : rh.spacing(8)),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: rh.spacing(compact ? 6 : 8),
+                        runSpacing: compact ? 4 : 6,
+                        children: [
+                          _buildChip(
+                            Translations.getText(
+                                  'game_question_count',
+                                  _currentLang,
+                                )
+                                .replaceAll('{curr}', '${currentIndex + 1}')
+                                .replaceAll('{total}', '${order.length}'),
                             color: Colors.cyanAccent,
-                            fontSize: rh.fontSize(12),
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.2,
+                            compact: compact,
+                            rh: rh,
                           ),
-                        ),
+                          _buildChip(
+                            (category["text"] as String).toUpperCase(),
+                            color: categoryColor,
+                            compact: compact,
+                            rh: rh,
+                          ),
+                        ],
                       ),
-                      SizedBox(width: rh.spacing(8)),
-                      Container(
-                        padding: rh.padding(horizontal: 16, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: (category["color"] as Color).withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(rh.scale(20)),
-                          border: Border.all(
-                            color: (category["color"] as Color).withValues(
-                              alpha: 0.5,
-                            ),
-                          ),
-                        ),
-                        child: Text(
-                          (category["text"] as String).toUpperCase(),
-                          style: TextStyle(
-                            color: category["color"] as Color,
-                            fontSize: rh.fontSize(12),
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.2,
-                          ),
-                        ),
+                      SizedBox(height: compact ? 6 : rh.spacing(14)),
+                      _buildQuestionCard(
+                        currentQuestion,
+                        rh,
+                        compact: compact,
+                      ),
+                      SizedBox(height: compact ? 6 : rh.spacing(12)),
+                      _buildWildcardButtons(
+                        playerData,
+                        currentQuestion,
+                        currentIndex,
+                        order,
+                        rh,
+                        compact: compact,
+                      ),
+                      SizedBox(height: compact ? 4 : rh.spacing(8)),
+                      Expanded(
+                        child: _wildcard5050Active && _fourOptions.isNotEmpty
+                            ? _build4OptionsView(
+                                currentQuestion,
+                                rh,
+                                compact: compact,
+                              )
+                            : _currentWheelValues.isNotEmpty
+                            ? _buildWheelView(
+                                currentQuestion,
+                                rh,
+                                compact: compact,
+                              )
+                            : const SizedBox.shrink(),
                       ),
                     ],
                   ),
-                  SizedBox(height: rh.spacing(25)),
-                  Container(
-                    width: double.infinity,
-                    padding: rh.padding(all: 24),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.only(
+                  left: horizontalPadding,
+                  right: horizontalPadding,
+                  top: compact ? 4 : rh.spacing(8),
+                  bottom: compact ? 6 : rh.spacing(14),
+                ),
+                child: SizedBox(
+                  height: confirmHeight,
+                  width: double.infinity,
+                  child: Container(
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Colors.white.withValues(alpha: 0.12),
-                          Colors.white.withValues(alpha: 0.04),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(rh.scale(24)),
-                      border: Border.all(color: Colors.white10),
-                    ),
-                    child: Column(
-                      children: [
-                        Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            SizedBox(
-                              width: rh.scale(65),
-                              height: rh.scale(65),
-                              child: CircularProgressIndicator(
-                                value: (20 - _answerSeconds) / 20,
-                                strokeWidth: 6,
-                                backgroundColor: Colors.white10,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  _answerSeconds > 5
-                                      ? Colors.cyanAccent
-                                      : Colors.redAccent,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              "$_answerSeconds",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w900,
-                                fontSize: rh.fontSize(22),
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: rh.spacing(20)),
-                        Text(
-                          currentQuestion.text.toUpperCase(),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: rh.fontSize(22),
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            height: 1.3,
-                          ),
+                      borderRadius: BorderRadius.circular(rh.scale(20)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.orange.shade900.withValues(alpha: 0.3),
+                          blurRadius: compact ? 12 : 20,
+                          offset: const Offset(0, 6),
                         ),
                       ],
                     ),
-                  ),
-                  SizedBox(height: rh.spacing(20)),
-                  _buildWildcardButtons(
-                    playerData,
-                    currentQuestion,
-                    currentIndex,
-                    order,
-                    rh,
-                  ),
-                  SizedBox(height: rh.spacing(15)),
-                  if (_wildcard5050Active && _fourOptions.isNotEmpty)
-                    _build4OptionsView(currentQuestion, rh)
-                  else if (_currentWheelValues.isNotEmpty)
-                    _buildWheelView(currentQuestion, rh),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: rh.padding(left: 24, right: 24, top: 10, bottom: 40),
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(rh.scale(20)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.orange.shade900.withValues(alpha: 0.3),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  padding: rh.padding(vertical: 18),
-                  backgroundColor: Colors.orange.shade700,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(rh.scale(20)),
-                  ),
-                  elevation: 0,
-                ),
-                onPressed: _submittedIndex == currentIndex
-                    ? null
-                    : () {
-                        _submitCurrentAnswer(
-                          currentIndex: currentIndex,
-                          currentQuestion: currentQuestion,
-                          userValue: _selectedValue,
-                        );
-                      },
-                child: Center(
-                  child: Text(
-                    "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${currentQuestion.units.toUpperCase()}",
-                    style: TextStyle(
-                      fontSize: rh.fontSize(18),
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                      letterSpacing: 1,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 10 : 16,
+                        ),
+                        backgroundColor: Colors.orange.shade700,
+                        disabledBackgroundColor: Colors.orange.shade900
+                            .withValues(alpha: 0.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(rh.scale(20)),
+                        ),
+                        elevation: 0,
+                      ),
+                      onPressed: _submittedIndex == currentIndex
+                          ? null
+                          : () {
+                              _submitCurrentAnswer(
+                                currentIndex: currentIndex,
+                                currentQuestion: currentQuestion,
+                                userValue: _selectedValue,
+                              );
+                            },
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${currentQuestion.units.toUpperCase()}",
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: rh.fontSize(compact ? 16 : 18),
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildWheelView(Question currentQuestion, ResponsiveHelper rh) {
-    // Altura adaptativa de la rueda
-    double wheelHeight = rh.height * 0.35; // 35% de la altura de pantalla
-    wheelHeight = wheelHeight.clamp(200.0, 350.0); // Limites min/max
+  Widget _buildWheelView(
+    Question currentQuestion,
+    ResponsiveHelper rh, {
+    required bool compact,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double availableHeight = constraints.maxHeight;
+        final double wheelHeight = availableHeight > 280.0
+            ? 280.0
+            : availableHeight;
+        final double itemExtent = (wheelHeight / 3)
+            .clamp(24.0, compact ? 62.0 : 75.0)
+            .toDouble();
+        final double selectedFontSize = (itemExtent * 0.6)
+            .clamp(16.0, 40.0)
+            .toDouble();
+        final double otherFontSize = (selectedFontSize * 0.62)
+            .clamp(12.0, 26.0)
+            .toDouble();
 
-    return Container(
-      height: wheelHeight,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(rh.scale(30)),
-        gradient: LinearGradient(
-          colors: [
-            Colors.black.withValues(alpha: 0.3),
-            Colors.transparent,
-            Colors.black.withValues(alpha: 0.3),
-          ],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            height: rh.scale(75),
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Container(
+            height: wheelHeight,
             width: double.infinity,
-            margin: rh.padding(horizontal: 20),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(rh.scale(15)),
-              border: Border.symmetric(
-                horizontal: BorderSide(
-                  color: Colors.cyanAccent.withValues(alpha: 0.3),
-                  width: 1.5,
-                ),
+              borderRadius: BorderRadius.circular(
+                rh.scale(compact ? 20 : 28),
+              ),
+              gradient: LinearGradient(
+                colors: [
+                  Colors.black.withValues(alpha: 0.3),
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.3),
+                ],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
               ),
             ),
-          ),
-          ListWheelScrollView.useDelegate(
-            controller: _scrollController,
-            itemExtent: rh.scale(75),
-            perspective: 0.006,
-            diameterRatio: 1.5,
-            physics: const FixedExtentScrollPhysics(),
-            onSelectedItemChanged: (index) {
-              if (index >= 0 && index < _currentWheelValues.length) {
-                setState(() => _selectedValue = _currentWheelValues[index]);
-              }
-            },
-            childDelegate: ListWheelChildBuilderDelegate(
-              childCount: _currentWheelValues.length,
-              builder: (context, index) {
-                bool isSelected = _selectedValue == _currentWheelValues[index];
-                return AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 200),
-                  style: TextStyle(
-                    fontSize: isSelected ? rh.fontSize(48) : rh.fontSize(28),
-                    fontWeight: isSelected ? FontWeight.w900 : FontWeight.w400,
-                    color: isSelected ? Colors.pinkAccent : Colors.white24,
-                    shadows: isSelected
-                        ? [
-                            Shadow(
-                              color: Colors.pinkAccent.withValues(alpha: 0.5),
-                              blurRadius: 15,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  height: itemExtent,
+                  width: double.infinity,
+                  margin: EdgeInsets.symmetric(
+                    horizontal: compact ? 12 : rh.scale(20),
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(
+                      rh.scale(compact ? 12 : 15),
+                    ),
+                    border: Border.symmetric(
+                      horizontal: BorderSide(
+                        color: Colors.cyanAccent.withValues(alpha: 0.3),
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: ListWheelScrollView.useDelegate(
+                    controller: _scrollController,
+                    itemExtent: itemExtent,
+                    perspective: 0.006,
+                    diameterRatio: 1.5,
+                    physics: const FixedExtentScrollPhysics(),
+                    onSelectedItemChanged: (index) {
+                      if (index >= 0 && index < _currentWheelValues.length) {
+                        setState(
+                          () => _selectedValue = _currentWheelValues[index],
+                        );
+                      }
+                    },
+                    childDelegate: ListWheelChildBuilderDelegate(
+                      childCount: _currentWheelValues.length,
+                      builder: (context, index) {
+                        bool isSelected =
+                            _selectedValue == _currentWheelValues[index];
+                        return AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 200),
+                          style: TextStyle(
+                            fontSize: isSelected
+                                ? selectedFontSize
+                                : otherFontSize,
+                            fontWeight: isSelected
+                                ? FontWeight.w900
+                                : FontWeight.w400,
+                            color: isSelected
+                                ? Colors.pinkAccent
+                                : Colors.white24,
+                            shadows: isSelected
+                                ? [
+                                    Shadow(
+                                      color: Colors.pinkAccent.withValues(
+                                        alpha: 0.5,
+                                      ),
+                                      blurRadius: 15,
+                                    ),
+                                  ]
+                                : [],
+                          ),
+                          child: Center(
+                            child: Text(
+                              _formatValue(_currentWheelValues[index]),
                             ),
-                          ]
-                        : [],
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                  child: Center(
-                    child: Text(_formatValue(_currentWheelValues[index])),
-                  ),
-                );
-              },
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
