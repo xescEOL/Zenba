@@ -10,6 +10,8 @@ import 'screens/create_game_screen.dart';
 import 'screens/join_game_screen.dart';
 import 'screens/lobby_screen.dart';
 import 'screens/game_screen.dart';
+import 'services/firestore_service.dart';
+import 'utils/host_exit_dialog.dart';
 import 'utils/translations.dart';
 
 void main() async {
@@ -76,6 +78,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
       await prefs.setString('language', savedLang);
     }
 
+    if (!mounted) return;
     setState(() => _currentLang = savedLang!);
 
     // 2. Carregar dades de sessió (el teu codi original)
@@ -85,25 +88,45 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     String? savedUser = prefs.getString('currentUserName');
 
     if (savedGameId != null && savedUser != null) {
-      final doc = await FirebaseFirestore.instance
-          .collection('games')
-          .doc(savedGameId)
-          .get();
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('games')
+            .doc(savedGameId)
+            .get()
+            .timeout(const Duration(seconds: 8));
+        if (!mounted) return;
 
-      if (doc.exists) {
-        final data = doc.data() as Map<String, dynamic>;
-        String status = data['status'];
-        bool isCreator = data['creator'] == savedUser;
-        setState(() => _isCheckingSession = false);
-        if (mounted) {
+        if (doc.exists) {
+          final data = doc.data() as Map<String, dynamic>;
+          final String status = (data['status'] as String?) ?? 'waiting';
+          final bool isCreator = data['creator'] == savedUser;
+          setState(() => _isCheckingSession = false);
           _showReconnectionDialog(savedGameId, savedUser, isCreator, status);
+          return;
+        } else {
+          await prefs.remove('currentGameId');
+          await prefs.remove('currentUserName');
         }
-        return;
-      } else {
-        await prefs.remove('currentGameId');
-        await prefs.remove('currentUserName');
+      } catch (e) {
+        debugPrint('No s\'ha pogut comprovar la partida desada: $e');
+        // Mantenim les dades locals per intentar-ho de nou en un altre inici.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                Translations.getText('session_check_error', _currentLang),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              backgroundColor: Colors.pinkAccent,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        });
       }
     }
+    if (!mounted) return;
     setState(() => _isCheckingSession = false);
   }
 
@@ -153,6 +176,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
       onTap: () async {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('language', code);
+        if (!mounted) return;
         setState(() => _currentLang = code);
         Navigator.pop(context);
       },
@@ -185,16 +209,62 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         actions: [
           TextButton(
             onPressed: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.remove('currentGameId');
-              await FirebaseFirestore.instance
-                  .collection('games')
-                  .doc(gameId)
-                  .update({
-                    'players': FieldValue.arrayRemove([user]),
-                  });
-              if (!mounted) return;
-              Navigator.pop(context);
+              final fs = FirestoreService();
+              try {
+                if (isCreator && status != 'finished') {
+                  final action = await showHostExitDialog(
+                    context,
+                    currentLang: _currentLang,
+                  );
+                  if (action == null || !context.mounted) return;
+                  if (action == HostExitAction.deleteGame) {
+                    await fs.deleteGame(gameId);
+                    await fs.clearLocalGame();
+                  } else {
+                    final newHost = await fs.transferHostRandom(
+                      gameId,
+                      currentHostName: user,
+                    );
+                    if (newHost == null) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            Translations.getText(
+                              'host_transfer_no_players',
+                              _currentLang,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                      return;
+                    }
+                    await fs.clearLocalGame();
+                  }
+                } else {
+                  await fs.leaveGame(
+                    gameId,
+                    user,
+                    isCreator,
+                    gameFinished: status == 'finished',
+                  );
+                }
+                if (!context.mounted) return;
+                Navigator.pop(context);
+              } catch (e) {
+                debugPrint('Error al sortir de la partida: $e');
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      Translations.getText('error_server', _currentLang),
+                    ),
+                    backgroundColor: Colors.redAccent,
+                  ),
+                );
+              }
             },
             child: Text(
               Translations.getText('dialog_no', _currentLang),
@@ -307,7 +377,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                       _buildMainButton(
                         text: Translations.getText('btn_join', _currentLang),
                         icon: Icons.qr_code_scanner_rounded,
-                        color: Colors.white.withOpacity(0.05),
+                        color: Colors.white.withValues(alpha: 0.05),
                         isOutlined: true,
                         onPressed: () => _navigateTo(
                           context,
@@ -341,7 +411,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                               'label_exit',
                               _currentLang,
                             ),
-                            color: Colors.redAccent.withOpacity(0.2),
+                            color: Colors.redAccent.withValues(alpha: 0.2),
                             iconColor: Colors.redAccent,
                             onPressed: () => exit(0),
                           ),
@@ -364,7 +434,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     return Container(
       height: 60,
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
+        color: Colors.white.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: Colors.white10),
       ),
@@ -385,7 +455,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
               counterText: "",
               hintText: Translations.getText('hint_name', _currentLang),
               hintStyle: TextStyle(
-                color: Colors.white.withOpacity(0.2),
+                color: Colors.white.withValues(alpha: 0.2),
                 fontSize: 14,
                 letterSpacing: 2,
               ),
@@ -397,7 +467,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
             right: 15,
             child: Icon(
               Icons.edit_rounded,
-              color: Colors.white.withOpacity(0.3),
+              color: Colors.white.withValues(alpha: 0.3),
               size: 20,
             ),
           ),
@@ -431,7 +501,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           backgroundColor: isOutlined ? Colors.transparent : color,
           foregroundColor: Colors.white,
           elevation: isOutlined ? 0 : 8,
-          shadowColor: color.withOpacity(0.5),
+          shadowColor: color.withValues(alpha: 0.5),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
             side: isOutlined
@@ -455,7 +525,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         IconButton.filled(
           onPressed: onPressed,
           style: IconButton.styleFrom(
-            backgroundColor: color ?? Colors.white.withOpacity(0.05),
+            backgroundColor: color ?? Colors.white.withValues(alpha: 0.05),
             fixedSize: const Size(56, 56),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
@@ -467,7 +537,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         Text(
           label.toUpperCase(),
           style: TextStyle(
-            color: Colors.white.withOpacity(0.4),
+            color: Colors.white.withValues(alpha: 0.4),
             fontSize: 10,
             fontWeight: FontWeight.bold,
             letterSpacing: 1,
@@ -488,7 +558,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           Text(
             "© 2025 RUMBA STUDIOS. ALL RIGHTS RESERVED.",
             style: TextStyle(
-              color: Colors.white.withOpacity(0.3),
+              color: Colors.white.withValues(alpha: 0.3),
               fontSize: 9,
               letterSpacing: 0.5,
               fontWeight: FontWeight.bold,
@@ -505,6 +575,20 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   ) {
     final nombre = _nameController.text.trim();
     if (nombre.isNotEmpty) {
+      if (nombre.contains('/') || nombre == '.' || nombre == '..') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              Translations.getText('error_invalid_name', _currentLang),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            backgroundColor: Colors.pinkAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => screenBuilder(nombre)),

@@ -86,7 +86,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Text(
                       Translations.getText('hist_subtitle', _currentLang),
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.5),
+                        color: Colors.white.withValues(alpha: 0.5),
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 1,
@@ -150,12 +150,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         String formattedTime = DateFormat('HH:mm').format(date);
 
                         int totalPlayers =
-                            gameData['players_names']?.length ?? 0;
-                        int totalQuestions = gameData['totalQuestions'] ?? 0;
+                            (gameData['players_names'] as List?)?.length ?? 0;
+                        int totalQuestions =
+                            (gameData['totalQuestions'] as num?)?.toInt() ?? 0;
+                        final rankings = gameData['rankings'];
+                        final scores = gameData['scores'];
                         String pos =
-                            gameData['rankings']?[widget.userId]?.toString() ??
-                            "-";
-                        int userScore = gameData['scores']?[widget.userId] ?? 0;
+                            rankings is Map && rankings[widget.userId] != null
+                            ? rankings[widget.userId].toString()
+                            : "-";
+                        int userScore = scores is Map
+                            ? ((scores[widget.userId] as num?)?.toInt() ?? 0)
+                            : 0;
 
                         return _buildHistoryCard(
                           formattedDate,
@@ -179,22 +185,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _showGameDetails(Map<String, dynamic> gameData) {
-    Map<String, dynamic> rankings = gameData['rankings'] ?? {};
-    Map<String, dynamic> scores = gameData['scores'] ?? {};
-    List<String> playersNames = List<String>.from(
-      gameData['players_names'] ?? [],
+    Map<String, dynamic> rankings = Map<String, dynamic>.from(
+      (gameData['rankings'] as Map?) ?? const {},
     );
-    List<String> playersIds = List<String>.from(gameData['players_ids'] ?? []);
+    Map<String, dynamic> scores = Map<String, dynamic>.from(
+      (gameData['scores'] as Map?) ?? const {},
+    );
+    List<String> playersNames = List<String>.from(
+      (gameData['players_names'] as List?) ?? const [],
+    );
+    List<String> playersIds = List<String>.from(
+      (gameData['players_ids'] as List?) ?? const [],
+    );
 
     // Creamos una lista de objetos para poder ordenar correctamente
     List<Map<String, dynamic>> participants = [];
     for (int i = 0; i < playersNames.length; i++) {
-      String id = playersIds[i];
+      final String id = i < playersIds.length ? playersIds[i] : 'NO_ID_$i';
+      final rawRank = rankings[id];
+      final rawScore = scores[id];
       participants.add({
         'name': playersNames[i],
         'id': id,
-        'rank': rankings[id] ?? 99,
-        'score': scores[id] ?? 0,
+        'rank': rawRank is num ? rawRank.toInt() : 99,
+        'score': rawScore is num ? rawScore.toInt() : 0,
       });
     }
 
@@ -207,7 +221,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         backgroundColor: const Color(0xFF16213E),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: Colors.cyanAccent.withOpacity(0.2)),
+          side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.2)),
         ),
         title: Text(
           Translations.getText('hist_details_title', _currentLang),
@@ -255,7 +269,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Text(
                       "${p['score']} pts",
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.7),
+                        color: Colors.white.withValues(alpha: 0.7),
                         fontSize: 12,
                       ),
                     ),
@@ -298,9 +312,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: const Color(0xFF16213E).withOpacity(0.8),
+          color: const Color(0xFF16213E).withValues(alpha: 0.8),
           borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: Colors.white.withOpacity(0.05)),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
         ),
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(
@@ -321,7 +335,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Text(
                 time,
                 style: TextStyle(
-                  color: Colors.white.withOpacity(0.5),
+                  color: Colors.white.withValues(alpha: 0.5),
                   fontSize: 12,
                 ),
               ),
@@ -345,7 +359,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       .replaceAll('{totalPlayers}', '$totalPlayers')
                       .replaceAll('{totalQuestions}', '$totalQuestions'),
                   style: TextStyle(
-                    color: Colors.white.withOpacity(0.6),
+                    color: Colors.white.withValues(alpha: 0.6),
                     fontSize: 12,
                   ),
                 ),
@@ -356,7 +370,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.cyanAccent.withOpacity(0.1),
+                    color: Colors.cyanAccent.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(5),
                   ),
                   child: Text(
@@ -413,12 +427,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.history, size: 64, color: Colors.white.withOpacity(0.1)),
+          Icon(Icons.history, size: 64, color: Colors.white.withValues(alpha: 0.1)),
           const SizedBox(height: 16),
           Text(
             Translations.getText('hist_empty', _currentLang),
             style: TextStyle(
-              color: Colors.white.withOpacity(0.3),
+              color: Colors.white.withValues(alpha: 0.3),
               fontSize: 16,
             ),
           ),

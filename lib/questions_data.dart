@@ -2423,15 +2423,6 @@ final List<Question> localQuestions = [
     category: 2,
   ),
   Question(
-    text: "¿Cuántos episodios tiene la serie original de 'Sherlock' de la BBC?",
-    correctValue: 13.0,
-    minValue: 1.0,
-    maxValue: 61.0,
-    variant: 2.0, // 20 opcions
-    units: "episodios",
-    category: 2,
-  ),
-  Question(
     text: "¿En qué año murió el artista Pablo Picasso?",
     correctValue: 1973.0,
     minValue: 1960.0,
@@ -2944,15 +2935,6 @@ final List<Question> localQuestions = [
     category: 1,
   ),
   Question(
-    text: "¿En qué año cayó el Imperio Romano de Occidente?",
-    correctValue: 476.0,
-    minValue: 300.0,
-    maxValue: 700.0,
-    variant: 20.0,
-    units: "año",
-    category: 1,
-  ),
-  Question(
     text: "¿En qué año fue la Revolución Francesa?",
     correctValue: 1789.0,
     minValue: 1700.0,
@@ -2985,15 +2967,6 @@ final List<Question> localQuestions = [
     minValue: 1700.0,
     maxValue: 1850.0,
     variant: 5.0,
-    units: "año",
-    category: 1,
-  ),
-  Question(
-    text: "¿En qué año cayó el Muro de Berlín?",
-    correctValue: 1989.0,
-    minValue: 1970.0,
-    maxValue: 2000.0,
-    variant: 1.0,
     units: "año",
     category: 1,
   ),
@@ -3182,15 +3155,6 @@ final List<Question> localQuestions = [
 
   // CATEGORÍA 2: Entreteniment
   Question(
-    text: "¿En qué año se estrenó la película 'El Padrino'?",
-    correctValue: 1972.0,
-    minValue: 1950.0,
-    maxValue: 1990.0,
-    variant: 2.0,
-    units: "año",
-    category: 2,
-  ),
-  Question(
     text: "¿En qué año se estrenó la película 'Casablanca'?",
     correctValue: 1942.0,
     minValue: 1920.0,
@@ -3358,15 +3322,6 @@ final List<Question> localQuestions = [
     correctValue: 2001.0,
     minValue: 1990.0,
     maxValue: 2015.0,
-    variant: 1.0,
-    units: "año",
-    category: 2,
-  ),
-  Question(
-    text: "¿En qué año se lanzó el primer iPhone?",
-    correctValue: 2007.0,
-    minValue: 2000.0,
-    maxValue: 2020.0,
     variant: 1.0,
     units: "año",
     category: 2,

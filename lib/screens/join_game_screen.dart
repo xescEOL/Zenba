@@ -27,6 +27,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
 
   Future<void> _loadLanguage() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _currentLang = prefs.getString('language') ?? 'en';
     });
@@ -44,13 +45,14 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
       final gameCode = _codeController.text.trim();
 
       try {
-        String? gameId = await _firestoreService.joinGame(
+        final result = await _firestoreService.joinGame(
           gameCode,
           widget.userName,
         );
         if (!mounted) return;
 
-        if (gameId != null) {
+        if (result.isSuccess && result.gameId != null) {
+          final gameId = result.gameId!;
           await _firestoreService.getGameStream(gameId).first;
           if (!mounted) return;
 
@@ -67,7 +69,10 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
         } else {
           setState(() => _isLoading = false);
           _showErrorSnackBar(
-            Translations.getText('error_invalid_code', _currentLang),
+            Translations.getText(
+              _errorKeyFor(result.status),
+              _currentLang,
+            ),
           );
         }
       } catch (e) {
@@ -75,6 +80,24 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
         setState(() => _isLoading = false);
         _showErrorSnackBar(Translations.getText('error_server', _currentLang));
       }
+    }
+  }
+
+  String _errorKeyFor(JoinGameStatus status) {
+    switch (status) {
+      case JoinGameStatus.full:
+        return 'error_room_full';
+      case JoinGameStatus.alreadyStarted:
+        return 'error_game_started';
+      case JoinGameStatus.alreadyFinished:
+        return 'error_game_finished';
+      case JoinGameStatus.nameTaken:
+        return 'error_name_taken';
+      case JoinGameStatus.invalidName:
+        return 'error_invalid_name';
+      case JoinGameStatus.notFound:
+      case JoinGameStatus.joined:
+        return 'error_invalid_code';
     }
   }
 
@@ -124,7 +147,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.orange.shade900.withOpacity(0.4),
+                      color: Colors.orange.shade900.withValues(alpha: 0.4),
                       blurRadius: 20,
                       offset: const Offset(0, 8),
                     ),
@@ -178,7 +201,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
           Text(
             Translations.getText('searching_room', _currentLang),
             style: TextStyle(
-              color: Colors.cyanAccent.withOpacity(0.8),
+              color: Colors.cyanAccent.withValues(alpha: 0.8),
               fontWeight: FontWeight.bold,
               letterSpacing: 1.5,
             ),
@@ -210,7 +233,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
               Text(
                 Translations.getText('join_subtitle', _currentLang),
                 style: TextStyle(
-                  color: Colors.white.withOpacity(0.5),
+                  color: Colors.white.withValues(alpha: 0.5),
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1,
@@ -220,7 +243,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
               Text(
                 Translations.getText('join_label_code', _currentLang),
                 style: TextStyle(
-                  color: Colors.white.withOpacity(0.4),
+                  color: Colors.white.withValues(alpha: 0.4),
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 2,
@@ -230,7 +253,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
               Container(
                 height: 100,
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.05),
+                  color: Colors.white.withValues(alpha: 0.05),
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(color: Colors.white10),
                 ),
@@ -253,7 +276,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                           border: InputBorder.none,
                           hintText: "000000",
                           hintStyle: TextStyle(
-                            color: Colors.white.withOpacity(0.1),
+                            color: Colors.white.withValues(alpha: 0.1),
                           ),
                           counterText: "",
                           contentPadding: EdgeInsets.zero,
@@ -268,7 +291,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                       child: Text(
                         "${_codeController.text.length}/6",
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.3),
+                          color: Colors.white.withValues(alpha: 0.3),
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
                         ),

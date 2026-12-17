@@ -1,12 +1,35 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../questions_data.dart';
 
+enum JoinGameStatus {
+  joined,
+  notFound,
+  full,
+  alreadyStarted,
+  alreadyFinished,
+  nameTaken,
+  invalidName,
+}
+
+class JoinGameResult {
+  final JoinGameStatus status;
+  final String? gameId;
+
+  const JoinGameResult(this.status, {this.gameId});
+
+  bool get isSuccess => status == JoinGameStatus.joined && gameId != null;
+}
+
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  static const Duration heartbeatInterval = Duration(seconds: 5);
+  static const Duration hostTimeout = Duration(seconds: 30);
 
   Future<String> createGame(
     int numQuestions,
@@ -46,29 +69,86 @@ class FirestoreService {
     return gameRef.id;
   }
 
-  Future<String?> joinGame(String code, String userName) async {
+  Future<JoinGameResult> joinGame(String code, String userName) async {
+    if (FirebaseAuth.instance.currentUser == null) {
+      await FirebaseAuth.instance.signInAnonymously();
+    }
+    final String uid = FirebaseAuth.instance.currentUser!.uid;
+    final String name = userName.trim();
+    if (name.isEmpty || name.contains('/') || name == '.' || name == '..') {
+      return const JoinGameResult(JoinGameStatus.invalidName);
+    }
+
     final snapshot = await _db
         .collection('games')
-        .where('gameCode', isEqualTo: code)
+        .where('gameCode', isEqualTo: code.trim())
         .limit(1)
         .get();
 
-    if (snapshot.docs.isEmpty) return null;
+    if (snapshot.docs.isEmpty) return const JoinGameResult(JoinGameStatus.notFound);
 
-    final gameId = snapshot.docs.first.id;
+    final gameRef = snapshot.docs.first.reference;
+    final playersRef = gameRef.collection('players');
+    final playersSnap = await playersRef.get();
+    final int playerCount = playersSnap.docs.length;
 
-    // VALIDACIÓN DE LÍMITE DE JUGADORES (30)
-    final playersSnap = await _db
-        .collection('games')
-        .doc(gameId)
-        .collection('players')
-        .get();
+    final result = await _db.runTransaction<JoinGameResult>((t) async {
+      final gameSnap = await t.get(gameRef);
+      if (!gameSnap.exists) {
+        return const JoinGameResult(JoinGameStatus.notFound);
+      }
 
-    if (playersSnap.docs.length >= 30) {
-      return "full"; // Devolvemos un código especial si está llena
+      final gameData = gameSnap.data()!;
+      final String status = (gameData['status'] as String?) ?? 'waiting';
+      final playerRef = playersRef.doc(name);
+      final existingSnap = await t.get(playerRef);
+
+      if (existingSnap.exists) {
+        final existingUid = existingSnap.data()?['userId'] as String?;
+        if (existingUid != uid) {
+          return const JoinGameResult(JoinGameStatus.nameTaken);
+        }
+        if (status == 'finished') {
+          return const JoinGameResult(JoinGameStatus.alreadyFinished);
+        }
+        t.update(playerRef, {
+          'name': name,
+          'userId': uid,
+          'lastSeen': FieldValue.serverTimestamp(),
+        });
+        return JoinGameResult(JoinGameStatus.joined, gameId: gameRef.id);
+      }
+
+      if (status == 'finished') {
+        return const JoinGameResult(JoinGameStatus.alreadyFinished);
+      }
+      if (status != 'waiting') {
+        return const JoinGameResult(JoinGameStatus.alreadyStarted);
+      }
+      if (playerCount >= 30) {
+        return const JoinGameResult(JoinGameStatus.full);
+      }
+
+      t.set(playerRef, {
+        'name': name,
+        'userId': uid,
+        'score': 0,
+        'lastAnsweredIndex': -1,
+        'isCreator': false,
+        'wildcard5050Used': false,
+        'wildcardSecondChanceUsed': false,
+        'wildcardSkipUsed': false,
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+      return JoinGameResult(JoinGameStatus.joined, gameId: gameRef.id);
+    });
+
+    if (result.isSuccess) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('currentGameId', result.gameId!);
+      await prefs.setString('currentUserName', name);
     }
-    await _joinGameInternal(gameId, userName, false);
-    return gameId;
+    return result;
   }
 
   Future<void> _joinGameInternal(
@@ -76,6 +156,9 @@ class FirestoreService {
     String userName,
     bool isCreator,
   ) async {
+    if (FirebaseAuth.instance.currentUser == null) {
+      await FirebaseAuth.instance.signInAnonymously();
+    }
     await _db
         .collection('games')
         .doc(gameId)
@@ -90,10 +173,22 @@ class FirestoreService {
           'wildcard5050Used': false,
           'wildcardSecondChanceUsed': false,
           'wildcardSkipUsed': false,
+          'lastSeen': FieldValue.serverTimestamp(),
         });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('currentGameId', gameId);
     await prefs.setString('currentUserName', userName);
+  }
+
+  Future<void> deleteGame(String gameId) async {
+    final gameRef = _db.collection('games').doc(gameId);
+    final players = await gameRef.collection('players').get();
+    final batch = _db.batch();
+    for (final doc in players.docs) {
+      batch.delete(doc.reference);
+    }
+    batch.delete(gameRef);
+    await batch.commit();
   }
 
   Future<void> leaveGame(
@@ -104,7 +199,7 @@ class FirestoreService {
   }) async {
     try {
       if (isCreator && !gameFinished) {
-        await _db.collection('games').doc(gameId).delete();
+        await deleteGame(gameId);
       } else if (!isCreator) {
         await _db
             .collection('games')
@@ -113,10 +208,151 @@ class FirestoreService {
             .doc(userName)
             .delete();
       }
-      await clearLocalGame();
     } catch (e) {
-      print("Error al salir: $e");
+      debugPrint("Error al salir: $e");
+    } finally {
+      await clearLocalGame();
     }
+  }
+
+  Future<void> touchPlayer(String gameId, String userName) async {
+    try {
+      await _db
+          .collection('games')
+          .doc(gameId)
+          .collection('players')
+          .doc(userName)
+          .update({'lastSeen': FieldValue.serverTimestamp()});
+    } catch (e) {
+      debugPrint("Error actualitzant presència: $e");
+    }
+  }
+
+  Future<String?> transferHostRandom(
+    String gameId, {
+    required String currentHostName,
+    bool activeOnly = false,
+  }) async {
+    final gameRef = _db.collection('games').doc(gameId);
+    final playersRef = gameRef.collection('players');
+    final playersSnap = await playersRef.get();
+    final now = DateTime.now();
+    final others = playersSnap.docs
+        .where((doc) => doc.id != currentHostName)
+        .toList();
+    if (others.isEmpty) return null;
+
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> candidates;
+    if (activeOnly) {
+      candidates = others
+          .where((doc) => _isPlayerActive(doc.data(), now))
+          .toList();
+    } else {
+      candidates = others
+          .where((doc) => _isPlayerActive(doc.data(), now))
+          .toList();
+      if (candidates.isEmpty) candidates = others;
+    }
+    if (candidates.isEmpty) return null;
+
+    final chosen = candidates[Random().nextInt(candidates.length)];
+
+    return _db.runTransaction<String?>((t) async {
+      final gameSnap = await t.get(gameRef);
+      if (!gameSnap.exists) return null;
+      final gameData = gameSnap.data()!;
+      if ((gameData['creator'] ?? '') != currentHostName) return null;
+
+      final chosenSnap = await t.get(chosen.reference);
+      if (!chosenSnap.exists) return null;
+
+      final hostRef = playersRef.doc(currentHostName);
+      final hostSnap = await t.get(hostRef);
+
+      if (hostSnap.exists) {
+        t.delete(hostRef);
+      }
+      t.update(chosen.reference, {
+        'isCreator': true,
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+      t.update(gameRef, {'creator': chosen.id});
+      return chosen.id;
+    });
+  }
+
+  Future<String?> transferHostIfInactive(
+    String gameId, {
+    required String hostName,
+    required String requesterName,
+  }) async {
+    if (hostName.isEmpty || hostName == requesterName) return null;
+
+    final gameRef = _db.collection('games').doc(gameId);
+    final playersRef = gameRef.collection('players');
+
+    try {
+      final hostSnap = await playersRef.doc(hostName).get();
+      bool shouldTry = false;
+      if (!hostSnap.exists) {
+        shouldTry = true;
+      } else {
+        final lastSeen = hostSnap.data()?['lastSeen'];
+        if (lastSeen is Timestamp) {
+          final age = DateTime.now().difference(lastSeen.toDate());
+          if (age >= hostTimeout) shouldTry = true;
+        }
+      }
+      if (!shouldTry) return null;
+
+      final playersSnap = await playersRef.get();
+      final now = DateTime.now();
+      final candidates = playersSnap.docs
+          .where(
+            (doc) =>
+                doc.id != hostName && _isPlayerActive(doc.data(), now),
+          )
+          .toList();
+      if (candidates.isEmpty) return null;
+      final chosen = candidates[Random().nextInt(candidates.length)];
+
+      return await _db.runTransaction<String?>((t) async {
+        final gameSnap = await t.get(gameRef);
+        if (!gameSnap.exists) return null;
+        if ((gameSnap.data()?['creator'] ?? '') != hostName) return null;
+
+        final hostSnap = await t.get(playersRef.doc(hostName));
+        if (hostSnap.exists) {
+          final lastSeen = hostSnap.data()?['lastSeen'];
+          if (lastSeen is Timestamp &&
+              DateTime.now().difference(lastSeen.toDate()) < hostTimeout) {
+            return null;
+          }
+        }
+
+        final chosenSnap = await t.get(chosen.reference);
+        if (!chosenSnap.exists) return null;
+
+        if (hostSnap.exists) {
+          t.delete(hostSnap.reference);
+        }
+        t.update(chosen.reference, {
+          'isCreator': true,
+          'lastSeen': FieldValue.serverTimestamp(),
+        });
+        t.update(gameRef, {'creator': chosen.id});
+        return chosen.id;
+      });
+    } catch (e) {
+      debugPrint("Error comprovant host: $e");
+      return null;
+    }
+  }
+
+  bool _isPlayerActive(Map<String, dynamic> data, DateTime now) {
+    final lastSeen = data['lastSeen'];
+    if (lastSeen is! Timestamp) return true;
+    return now.difference(lastSeen.toDate()) < hostTimeout;
   }
 
   Future<void> startGame(String gameId) async {
@@ -126,7 +362,22 @@ class FirestoreService {
     });
   }
 
-  Future<void> submitAnswer(
+  static int calculatePoints(
+    double userValue,
+    double correctValue,
+    double variant,
+  ) {
+    final double diffAbs = (userValue - correctValue).abs();
+    if (diffAbs == 0) return 20;
+    if (diffAbs <= variant) return 15;
+    if (diffAbs <= variant * 2) return 10;
+    if (diffAbs <= variant * 3) return 5;
+    if (diffAbs <= variant * 4) return 3;
+    if (diffAbs <= variant * 5) return 1;
+    return 0;
+  }
+
+  Future<int?> submitAnswer(
     String gameId,
     String userName,
     int qIndex,
@@ -140,34 +391,21 @@ class FirestoreService {
         .collection('players')
         .doc(userName);
 
-    await _db.runTransaction((t) async {
+    return _db.runTransaction<int?>((t) async {
       final snap = await t.get(playerRef);
-      if (snap.exists) {
-        int currentScore = snap.data()!['score'] ?? 0;
+      if (!snap.exists) return null;
+      final data = snap.data()!;
+      if (data['lastAnsweredIndex'] == qIndex) return null;
 
-        double diffAbs = (userValue - correctValue).abs();
+      final int currentScore = (data['score'] as num?)?.toInt() ?? 0;
+      final int pointsWon = calculatePoints(userValue, correctValue, variant);
 
-        int pointsWon = 0;
-        if (diffAbs == 0) {
-          pointsWon = 20;
-        } else if (diffAbs <= variant) {
-          pointsWon = 15;
-        } else if (diffAbs <= variant * 2) {
-          pointsWon = 10;
-        } else if (diffAbs <= variant * 3) {
-          pointsWon = 5;
-        } else if (diffAbs <= variant * 4) {
-          pointsWon = 3;
-        } else if (diffAbs <= variant * 5) {
-          pointsWon = 1;
-        }
-
-        t.update(playerRef, {
-          'lastAnsweredIndex': qIndex,
-          'lastAnswer': userValue, // NUEVO: Guardar la respuesta
-          'score': currentScore + pointsWon,
-        });
-      }
+      t.update(playerRef, {
+        'lastAnsweredIndex': qIndex,
+        'lastAnswer': userValue, // NUEVO: Guardar la respuesta
+        'score': currentScore + pointsWon,
+      });
+      return pointsWon;
     });
   }
 
@@ -182,13 +420,55 @@ class FirestoreService {
     int nextIndex,
     int totalQuestions,
   ) async {
+    final gameRef = _db.collection('games').doc(gameId);
     if (nextIndex >= totalQuestions) {
-      await _db.collection('games').doc(gameId).update({
-        'status': 'finished',
-        'nextQuestionAt': null,
+      final playersSnap = await gameRef.collection('players').get();
+      final playerRefs = playersSnap.docs.map((doc) => doc.reference).toList();
+      await _db.runTransaction((t) async {
+        final gameSnap = await t.get(gameRef);
+        if (!gameSnap.exists) return;
+        final gameData = gameSnap.data()!;
+        if (gameData['status'] == 'finished') return;
+
+        final playerSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
+        for (final ref in playerRefs) {
+          playerSnaps.add(await t.get(ref));
+        }
+        final existingPlayers = playerSnaps
+            .where((snap) => snap.exists)
+            .toList()
+          ..sort((a, b) {
+            final scoreA = (a.data()?['score'] as num?)?.toInt() ?? 0;
+            final scoreB = (b.data()?['score'] as num?)?.toInt() ?? 0;
+            return scoreB.compareTo(scoreA);
+          });
+
+        final List<String> names = [];
+        final List<String> uids = [];
+        final Map<String, int> rankings = {};
+        final Map<String, int> scores = {};
+        for (int i = 0; i < existingPlayers.length; i++) {
+          final snap = existingPlayers[i];
+          final data = snap.data()!;
+          final String playerUid = data['userId']?.toString() ?? 'NO_ID';
+          names.add((data['name'] ?? snap.id).toString());
+          uids.add(playerUid);
+          rankings[playerUid] = i + 1;
+          scores[playerUid] = (data['score'] as num?)?.toInt() ?? 0;
+        }
+
+        t.update(gameRef, {
+          'status': 'finished',
+          'nextQuestionAt': null,
+          'players_names': names,
+          'players_ids': uids,
+          'rankings': rankings,
+          'scores': scores,
+          'totalQuestions': (gameData['questionOrder'] as List?)?.length ?? 0,
+        });
       });
     } else {
-      await _db.collection('games').doc(gameId).update({
+      await gameRef.update({
         'currentQuestionIndex': nextIndex,
         'nextQuestionAt': null,
       });

@@ -101,7 +101,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final Map<int, String> CategoryNames = {
+    final Map<int, String> categoryNames = {
       0: Translations.getText('cat_general', _currentLang),
       1: Translations.getText('cat_world', _currentLang),
       2: Translations.getText('cat_entert', _currentLang),
@@ -142,7 +142,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.orange.shade900.withOpacity(0.4),
+                      color: Colors.orange.shade900.withValues(alpha: 0.4),
                       blurRadius: 20,
                       offset: const Offset(0, 8),
                     ),
@@ -181,7 +181,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
             opacity: 0.05,
           ),
         ),
-        child: _isLoading ? _buildLoadingView() : _buildFormView(CategoryNames),
+        child: _isLoading ? _buildLoadingView() : _buildFormView(categoryNames),
       ),
     );
   }
@@ -196,7 +196,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           Text(
             Translations.getText('loading_room', _currentLang),
             style: TextStyle(
-              color: Colors.cyanAccent.withOpacity(0.8),
+              color: Colors.cyanAccent.withValues(alpha: 0.8),
               fontWeight: FontWeight.bold,
               letterSpacing: 1.5,
             ),
@@ -206,7 +206,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
     );
   }
 
-  Widget _buildFormView(Map<int, String> CategoryNames) {
+  Widget _buildFormView(Map<int, String> categoryNames) {
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -232,7 +232,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.05),
+                color: Colors.white.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white10),
               ),
@@ -251,7 +251,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
                       activeTrackColor: Colors.cyanAccent,
                       inactiveTrackColor: Colors.white10,
                       thumbColor: Colors.white,
-                      overlayColor: Colors.cyanAccent.withOpacity(0.2),
+                      overlayColor: Colors.cyanAccent.withValues(alpha: 0.2),
                       valueIndicatorColor: Colors.pinkAccent,
                       valueIndicatorTextStyle: const TextStyle(
                         color: Colors.white,
@@ -280,12 +280,12 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
             const SizedBox(height: 12),
             Container(
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.05),
+                color: Colors.white.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white10),
               ),
               child: Column(
-                children: CategoryNames.entries.map((entry) {
+                children: categoryNames.entries.map((entry) {
                   bool isSelected = _selectedCategories[entry.key] ?? false;
                   return CheckboxListTile(
                     title: Text(
@@ -327,7 +327,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
       child: Text(
         title,
         style: TextStyle(
-          color: Colors.white.withOpacity(0.4),
+          color: Colors.white.withValues(alpha: 0.4),
           fontSize: 12,
           fontWeight: FontWeight.bold,
           letterSpacing: 2,

@@ -4,25 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/firestore_service.dart';
 import '../questions_data.dart';
+import '../utils/host_exit_dialog.dart';
 import '../utils/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Clase helper para responsive design
 class ResponsiveHelper {
-  final BuildContext context;
-  late final MediaQueryData _mediaQuery;
   late final Size _screenSize;
 
-  ResponsiveHelper(this.context) {
-    _mediaQuery = MediaQuery.of(context);
-    _screenSize = _mediaQuery.size;
+  ResponsiveHelper(BuildContext context) {
+    _screenSize = MediaQuery.of(context).size;
   }
 
   // Getters básicos
   double get width => _screenSize.width;
   double get height => _screenSize.height;
-  double get aspectRatio => width / height;
-  Orientation get orientation => _mediaQuery.orientation;
 
   // Responsive scaling basado en ancho de pantalla
   // Base: 375px (iPhone SE/8)
@@ -55,17 +51,6 @@ class ResponsiveHelper {
       bottom: scale(bottom ?? vertical ?? all ?? 0),
     );
   }
-
-  // Breakpoints
-  bool get isSmallScreen => width < 360;
-  bool get isMediumScreen => width >= 360 && width < 768;
-  bool get isLargeScreen => width >= 768;
-  bool get isTablet => width >= 600;
-
-  // Safe area
-  EdgeInsets get safeArea => _mediaQuery.padding;
-  double get safeAreaTop => safeArea.top;
-  double get safeAreaBottom => safeArea.bottom;
 }
 
 class GameScreen extends StatefulWidget {
@@ -93,10 +78,18 @@ class _GameScreenState extends State<GameScreen> {
 
   Timer? _countdownTimer;
   Timer? _answerTimer;
+  Timer? _presenceTimer;
   int _localSeconds = 0;
   int _answerSeconds = 20;
   dynamic _lastTimestamp;
   bool _isFinished = false;
+  bool _isHost = false;
+  String _hostName = '';
+  bool _cleanupHandled = false;
+  bool _allowPop = false;
+  bool _dialogOpen = false;
+  bool _checkingHost = false;
+  int? _submittedIndex;
 
   double _selectedValue = 0.0;
   List<double> _currentWheelValues = [];
@@ -114,6 +107,7 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void initState() {
     super.initState();
+    _isHost = widget.isCreator;
     _loadLanguage();
     _gameStream = _fs.getGameStream(widget.gameId);
     _myPlayerStream = FirebaseFirestore.instance
@@ -122,10 +116,42 @@ class _GameScreenState extends State<GameScreen> {
         .collection('players')
         .doc(widget.userName)
         .snapshots();
+    _startPresence();
+  }
+
+  void _startPresence() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sendHeartbeat();
+    });
+    _presenceTimer = Timer.periodic(FirestoreService.heartbeatInterval, (_) {
+      _sendHeartbeat();
+      _checkHostInactive();
+    });
+  }
+
+  Future<void> _sendHeartbeat() async {
+    await _fs.touchPlayer(widget.gameId, widget.userName);
+  }
+
+  Future<void> _checkHostInactive() async {
+    if (_checkingHost || _cleanupHandled) return;
+    final host = _hostName;
+    if (host.isEmpty || host == widget.userName) return;
+    _checkingHost = true;
+    try {
+      await _fs.transferHostIfInactive(
+        widget.gameId,
+        hostName: host,
+        requesterName: widget.userName,
+      );
+    } finally {
+      _checkingHost = false;
+    }
   }
 
   Future<void> _loadLanguage() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _currentLang = prefs.getString('language') ?? 'en';
     });
@@ -141,32 +167,15 @@ class _GameScreenState extends State<GameScreen> {
   void _showResultPopup(
     double userValue,
     double correctValue,
-    double variant,
     String units,
+    int pointsWon,
   ) {
-    double diffAbs = (userValue - correctValue).abs();
-    int pointsWon = 0;
-
-    if (diffAbs == 0) {
-      pointsWon = 20;
-    } else if (diffAbs <= variant) {
-      pointsWon = 15;
-    } else if (diffAbs <= variant * 2) {
-      pointsWon = 10;
-    } else if (diffAbs <= variant * 3) {
-      pointsWon = 5;
-    } else if (diffAbs <= variant * 4) {
-      pointsWon = 3;
-    } else if (diffAbs <= variant * 5) {
-      pointsWon = 1;
-    }
-
     OverlayEntry? overlayEntry;
     overlayEntry = OverlayEntry(
       builder: (context) {
         final rh = ResponsiveHelper(context);
         return Material(
-          color: Colors.black.withOpacity(0.8),
+          color: Colors.black.withValues(alpha: 0.8),
           child: Center(
             child: Container(
               margin: rh.padding(horizontal: 30),
@@ -175,12 +184,12 @@ class _GameScreenState extends State<GameScreen> {
                 color: const Color(0xFF1A1F2B),
                 borderRadius: BorderRadius.circular(rh.scale(24)),
                 border: Border.all(
-                  color: Colors.cyanAccent.withOpacity(0.5),
+                  color: Colors.cyanAccent.withValues(alpha: 0.5),
                   width: 2,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.cyanAccent.withOpacity(0.2),
+                    color: Colors.cyanAccent.withValues(alpha: 0.2),
                     blurRadius: 20,
                     spreadRadius: 5,
                   ),
@@ -258,22 +267,11 @@ class _GameScreenState extends State<GameScreen> {
     double variant,
     String units,
   ) async {
-    double diffAbs = (userValue - correctValue).abs();
-    int pointsWon = 0;
-
-    if (diffAbs == 0) {
-      pointsWon = 20;
-    } else if (diffAbs <= variant) {
-      pointsWon = 15;
-    } else if (diffAbs <= variant * 2) {
-      pointsWon = 10;
-    } else if (diffAbs <= variant * 3) {
-      pointsWon = 5;
-    } else if (diffAbs <= variant * 4) {
-      pointsWon = 3;
-    } else if (diffAbs <= variant * 5) {
-      pointsWon = 1;
-    }
+    final int pointsWon = FirestoreService.calculatePoints(
+      userValue,
+      correctValue,
+      variant,
+    );
 
     await showDialog(
       context: context,
@@ -325,8 +323,8 @@ class _GameScreenState extends State<GameScreen> {
                 padding: rh.padding(all: 16),
                 decoration: BoxDecoration(
                   color: pointsWon >= 10
-                      ? Colors.green.withOpacity(0.2)
-                      : Colors.orange.withOpacity(0.2),
+                      ? Colors.green.withValues(alpha: 0.2)
+                      : Colors.orange.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(rh.scale(12)),
                   border: Border.all(
                     color: pointsWon >= 10 ? Colors.green : Colors.orange,
@@ -465,11 +463,13 @@ class _GameScreenState extends State<GameScreen> {
                     child: Container(
                       padding: rh.padding(all: 16),
                       decoration: BoxDecoration(
-                        color: (entry.value["color"] as Color).withOpacity(0.1),
+                        color: (entry.value["color"] as Color).withValues(
+                          alpha: 0.1,
+                        ),
                         borderRadius: BorderRadius.circular(rh.scale(12)),
                         border: Border.all(
-                          color: (entry.value["color"] as Color).withOpacity(
-                            0.5,
+                          color: (entry.value["color"] as Color).withValues(
+                            alpha: 0.5,
                           ),
                           width: 2,
                         ),
@@ -564,6 +564,46 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  Future<void> _submitCurrentAnswer({
+    required int currentIndex,
+    required Question currentQuestion,
+    required double userValue,
+  }) async {
+    if (_submittedIndex == currentIndex) return;
+    setState(() => _submittedIndex = currentIndex);
+    _answerTimer?.cancel();
+
+    try {
+      final int? pointsWon = await _fs.submitAnswer(
+        widget.gameId,
+        widget.userName,
+        currentIndex,
+        userValue,
+        currentQuestion.correctValue.toDouble(),
+        currentQuestion.variant.toDouble(),
+      );
+      if (!mounted) return;
+      if (pointsWon != null) {
+        _showResultPopup(
+          userValue,
+          currentQuestion.correctValue.toDouble(),
+          currentQuestion.units,
+          pointsWon,
+        );
+      }
+    } catch (e) {
+      debugPrint('Error enviant resposta: $e');
+      if (!mounted) return;
+      setState(() => _submittedIndex = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(Translations.getText('error_server', _currentLang)),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
   void _startAnswerTimer(int currentIndex, Question q) {
     _answerTimer?.cancel();
     int initialTime = _wildcard5050Active ? 30 : 20;
@@ -577,21 +617,13 @@ class _GameScreenState extends State<GameScreen> {
       if (_answerSeconds <= 1) {
         timer.cancel();
         setState(() => _answerSeconds = 0);
-
-        _fs.submitAnswer(
-          widget.gameId,
-          widget.userName,
-          currentIndex,
-          _selectedValue,
-          q.correctValue.toDouble(),
-          q.variant.toDouble(),
-        );
-        _showResultPopup(
-          _selectedValue,
-          q.correctValue.toDouble(),
-          q.variant.toDouble(),
-          q.units,
-        );
+        if (_submittedIndex != currentIndex) {
+          _submitCurrentAnswer(
+            currentIndex: currentIndex,
+            currentQuestion: q,
+            userValue: _selectedValue,
+          );
+        }
       } else {
         setState(() => _answerSeconds--);
       }
@@ -618,7 +650,7 @@ class _GameScreenState extends State<GameScreen> {
       final random = Random();
       final double cVal = q.correctValue.toDouble();
       final double vVal = q.variant.toDouble();
-      final double minV = q.minValue?.toDouble() ?? 0.0;
+      final double minV = q.minValue.toDouble();
       final double maxV = q.maxValue?.toDouble() ?? (cVal + 100.0);
       const int totalNeeded = 20;
 
@@ -646,6 +678,7 @@ class _GameScreenState extends State<GameScreen> {
 
       setState(() {
         _lastInitializedIndex = qIndex;
+        _submittedIndex = null;
         _currentWheelValues = newValues;
         _selectedValue = newValues[initialScrollIndex];
 
@@ -670,7 +703,7 @@ class _GameScreenState extends State<GameScreen> {
       if (_localSeconds <= 1) {
         timer.cancel();
         setState(() => _localSeconds = 0);
-        if (widget.isCreator) {
+        if (_isHost) {
           _fs.nextQuestion(widget.gameId, currentIndex + 1, total);
         }
       } else {
@@ -679,51 +712,147 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
+  void _exitScreen() {
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _leaveTerminal() async {
+    if (_cleanupHandled) {
+      _exitScreen();
+      return;
+    }
+    _cleanupHandled = true;
+    await _fs.leaveGame(
+      widget.gameId,
+      widget.userName,
+      false,
+      gameFinished: true,
+    );
+    _exitScreen();
+  }
+
   Future<void> _confirmLeave() async {
-    final rh = ResponsiveHelper(context);
-    bool? leave = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1F2B),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(rh.scale(20)),
-        ),
-        title: Text(
-          Translations.getText('game_leave_title', _currentLang),
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: rh.fontSize(18),
+    if (_dialogOpen || _cleanupHandled) return;
+    _dialogOpen = true;
+    try {
+      if (_isFinished) {
+        await _fs.leaveGame(
+          widget.gameId,
+          widget.userName,
+          false,
+          gameFinished: true,
+        );
+        _cleanupHandled = true;
+        _exitScreen();
+        return;
+      }
+
+      if (_isHost) {
+        final action = await showHostExitDialog(
+          context,
+          currentLang: _currentLang,
+        );
+        if (action == null || !mounted) return;
+
+        if (action == HostExitAction.deleteGame) {
+          await _fs.deleteGame(widget.gameId);
+          await _fs.clearLocalGame();
+        } else {
+          final newHost = await _fs.transferHostRandom(
+            widget.gameId,
+            currentHostName: widget.userName,
+          );
+          if (newHost == null) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  Translations.getText(
+                    'host_transfer_no_players',
+                    _currentLang,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+            return;
+          }
+          await _fs.clearLocalGame();
+        }
+        _cleanupHandled = true;
+        _exitScreen();
+        return;
+      }
+
+      final rh = ResponsiveHelper(context);
+      bool? leave = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1F2B),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(rh.scale(20)),
           ),
-        ),
-        content: Text(
-          Translations.getText('game_leave_msg', _currentLang),
-          style: TextStyle(color: Colors.white70, fontSize: rh.fontSize(16)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              Translations.getText('no', _currentLang),
-              style: TextStyle(color: Colors.grey, fontSize: rh.fontSize(16)),
+          title: Text(
+            Translations.getText('game_leave_title', _currentLang),
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: rh.fontSize(18),
             ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              Translations.getText('yes', _currentLang),
-              style: TextStyle(
-                color: Colors.redAccent,
-                fontWeight: FontWeight.bold,
-                fontSize: rh.fontSize(16),
+          content: Text(
+            Translations.getText('game_leave_msg', _currentLang),
+            style: TextStyle(color: Colors.white70, fontSize: rh.fontSize(16)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(
+                Translations.getText('no', _currentLang),
+                style: TextStyle(color: Colors.grey, fontSize: rh.fontSize(16)),
               ),
             ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                Translations.getText('yes', _currentLang),
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.bold,
+                  fontSize: rh.fontSize(16),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (leave == true) {
+        await _fs.leaveGame(
+          widget.gameId,
+          widget.userName,
+          false,
+          gameFinished: _isFinished,
+        );
+        _cleanupHandled = true;
+        _exitScreen();
+      }
+    } catch (e) {
+      debugPrint('Error sortint de la partida: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(Translations.getText('error_server', _currentLang)),
+            backgroundColor: Colors.redAccent,
           ),
-        ],
-      ),
-    );
-    if (leave == true) {
-      if (mounted) Navigator.of(context).pop();
+        );
+      }
+    } finally {
+      _dialogOpen = false;
     }
   }
 
@@ -782,13 +911,16 @@ class _GameScreenState extends State<GameScreen> {
   void dispose() {
     _countdownTimer?.cancel();
     _answerTimer?.cancel();
+    _presenceTimer?.cancel();
     _scrollController?.dispose();
-    _fs.leaveGame(
-      widget.gameId,
-      widget.userName,
-      widget.isCreator,
-      gameFinished: _isFinished,
-    );
+    if (!_cleanupHandled) {
+      _fs.leaveGame(
+        widget.gameId,
+        widget.userName,
+        _isHost,
+        gameFinished: _isFinished,
+      );
+    }
     super.dispose();
   }
 
@@ -988,7 +1120,7 @@ class _GameScreenState extends State<GameScreen> {
                 },
               ),
             );
-          }).toList(),
+          }),
         ],
       ),
     );
@@ -1000,9 +1132,14 @@ class _GameScreenState extends State<GameScreen> {
       builder: (context, constraints) {
         final rh = ResponsiveHelper(context);
 
-        return Scaffold(
-          backgroundColor: const Color(0xFF0F1219),
-          extendBodyBehindAppBar: true,
+        return PopScope(
+          canPop: _allowPop,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _confirmLeave();
+          },
+          child: Scaffold(
+            backgroundColor: const Color(0xFF0F1219),
+            extendBodyBehindAppBar: true,
           appBar: AppBar(
             title: Image.asset(
               'assets/logo.png',
@@ -1040,9 +1177,11 @@ class _GameScreenState extends State<GameScreen> {
                 }
 
                 final gameData = gameSnap.data!.data() as Map<String, dynamic>;
+                _hostName = (gameData['creator'] ?? '').toString();
+                _isHost = _hostName == widget.userName;
                 if (gameData['status'] == 'finished') {
                   if (!_isFinished) {
-                    _handleGameFinished(gameData);
+                    _handleGameFinished();
                   }
                   return _buildLeaderboardView(
                     context,
@@ -1071,7 +1210,6 @@ class _GameScreenState extends State<GameScreen> {
                     Translations.getText('game_prep', _currentLang),
                     gameData,
                     rh,
-                    showLeave: true,
                   );
                 }
 
@@ -1145,12 +1283,18 @@ class _GameScreenState extends State<GameScreen> {
               },
             ),
           ),
+          ),
         );
       },
     );
   }
 
-  Widget _buildGameUnavailable(ResponsiveHelper rh) {
+  Widget _buildStatusScreen(
+    ResponsiveHelper rh, {
+    required IconData icon,
+    required String title,
+    required String message,
+  }) {
     return Center(
       child: Container(
         margin: rh.padding(horizontal: 30),
@@ -1158,19 +1302,15 @@ class _GameScreenState extends State<GameScreen> {
         decoration: BoxDecoration(
           color: const Color(0xFF1A1F2B),
           borderRadius: BorderRadius.circular(rh.scale(24)),
-          border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.error_outline,
-              color: Colors.redAccent,
-              size: rh.scale(50),
-            ),
+            Icon(icon, color: Colors.redAccent, size: rh.scale(50)),
             SizedBox(height: rh.spacing(20)),
             Text(
-              Translations.getText('game_unavailable', _currentLang),
+              title,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white,
@@ -1180,7 +1320,7 @@ class _GameScreenState extends State<GameScreen> {
             ),
             SizedBox(height: rh.spacing(10)),
             Text(
-              Translations.getText('game_ended_msg', _currentLang),
+              message,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white70,
@@ -1197,7 +1337,9 @@ class _GameScreenState extends State<GameScreen> {
                     borderRadius: BorderRadius.circular(rh.scale(15)),
                   ),
                 ),
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () {
+                  _leaveTerminal();
+                },
                 child: Text(
                   Translations.getText('btn_back_menu', _currentLang),
                   style: TextStyle(
@@ -1214,67 +1356,21 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  Widget _buildGameUnavailable(ResponsiveHelper rh) {
+    return _buildStatusScreen(
+      rh,
+      icon: Icons.error_outline,
+      title: Translations.getText('game_unavailable', _currentLang),
+      message: Translations.getText('game_ended_msg', _currentLang),
+    );
+  }
+
   Widget _buildKickedScreen(ResponsiveHelper rh) {
-    return Center(
-      child: Container(
-        margin: rh.padding(horizontal: 30),
-        padding: rh.padding(all: 25),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1A1F2B),
-          borderRadius: BorderRadius.circular(rh.scale(24)),
-          border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.person_remove_outlined,
-              color: Colors.redAccent,
-              size: rh.scale(50),
-            ),
-            SizedBox(height: rh.spacing(20)),
-            Text(
-              Translations.getText('game_kicked_title', _currentLang),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: rh.fontSize(18),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            SizedBox(height: rh.spacing(10)),
-            Text(
-              Translations.getText('game_kicked_msg', _currentLang),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: rh.fontSize(14),
-              ),
-            ),
-            SizedBox(height: rh.spacing(25)),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.redAccent,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(rh.scale(15)),
-                  ),
-                ),
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(
-                  Translations.getText('btn_back_menu', _currentLang),
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: rh.fontSize(16),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return _buildStatusScreen(
+      rh,
+      icon: Icons.person_remove_outlined,
+      title: Translations.getText('game_kicked_title', _currentLang),
+      message: Translations.getText('game_kicked_msg', _currentLang),
     );
   }
 
@@ -1301,7 +1397,7 @@ class _GameScreenState extends State<GameScreen> {
                       Container(
                         padding: rh.padding(horizontal: 16, vertical: 6),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.05),
+                          color: Colors.white.withValues(alpha: 0.05),
                           borderRadius: BorderRadius.circular(rh.scale(20)),
                           border: Border.all(color: Colors.white10),
                         ),
@@ -1324,11 +1420,11 @@ class _GameScreenState extends State<GameScreen> {
                       Container(
                         padding: rh.padding(horizontal: 16, vertical: 6),
                         decoration: BoxDecoration(
-                          color: (category["color"] as Color).withOpacity(0.2),
+                          color: (category["color"] as Color).withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(rh.scale(20)),
                           border: Border.all(
-                            color: (category["color"] as Color).withOpacity(
-                              0.5,
+                            color: (category["color"] as Color).withValues(
+                              alpha: 0.5,
                             ),
                           ),
                         ),
@@ -1353,8 +1449,8 @@ class _GameScreenState extends State<GameScreen> {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: [
-                          Colors.white.withOpacity(0.12),
-                          Colors.white.withOpacity(0.04),
+                          Colors.white.withValues(alpha: 0.12),
+                          Colors.white.withValues(alpha: 0.04),
                         ],
                       ),
                       borderRadius: BorderRadius.circular(rh.scale(24)),
@@ -1427,7 +1523,7 @@ class _GameScreenState extends State<GameScreen> {
                 borderRadius: BorderRadius.circular(rh.scale(20)),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.orange.shade900.withOpacity(0.3),
+                    color: Colors.orange.shade900.withValues(alpha: 0.3),
                     blurRadius: 20,
                     offset: const Offset(0, 8),
                   ),
@@ -1442,23 +1538,15 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                   elevation: 0,
                 ),
-                onPressed: () {
-                  _answerTimer?.cancel();
-                  _fs.submitAnswer(
-                    widget.gameId,
-                    widget.userName,
-                    currentIndex,
-                    _selectedValue,
-                    currentQuestion.correctValue.toDouble(),
-                    currentQuestion.variant.toDouble(),
-                  );
-                  _showResultPopup(
-                    _selectedValue,
-                    currentQuestion.correctValue.toDouble(),
-                    currentQuestion.variant.toDouble(),
-                    currentQuestion.units,
-                  );
-                },
+                onPressed: _submittedIndex == currentIndex
+                    ? null
+                    : () {
+                        _submitCurrentAnswer(
+                          currentIndex: currentIndex,
+                          currentQuestion: currentQuestion,
+                          userValue: _selectedValue,
+                        );
+                      },
                 child: Center(
                   child: Text(
                     "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${currentQuestion.units.toUpperCase()}",
@@ -1489,9 +1577,9 @@ class _GameScreenState extends State<GameScreen> {
         borderRadius: BorderRadius.circular(rh.scale(30)),
         gradient: LinearGradient(
           colors: [
-            Colors.black.withOpacity(0.3),
+            Colors.black.withValues(alpha: 0.3),
             Colors.transparent,
-            Colors.black.withOpacity(0.3),
+            Colors.black.withValues(alpha: 0.3),
           ],
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -1505,11 +1593,11 @@ class _GameScreenState extends State<GameScreen> {
             width: double.infinity,
             margin: rh.padding(horizontal: 20),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
+              color: Colors.white.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(rh.scale(15)),
               border: Border.symmetric(
                 horizontal: BorderSide(
-                  color: Colors.cyanAccent.withOpacity(0.3),
+                  color: Colors.cyanAccent.withValues(alpha: 0.3),
                   width: 1.5,
                 ),
               ),
@@ -1539,7 +1627,7 @@ class _GameScreenState extends State<GameScreen> {
                     shadows: isSelected
                         ? [
                             Shadow(
-                              color: Colors.pinkAccent.withOpacity(0.5),
+                              color: Colors.pinkAccent.withValues(alpha: 0.5),
                               blurRadius: 15,
                             ),
                           ]
@@ -1561,9 +1649,8 @@ class _GameScreenState extends State<GameScreen> {
     BuildContext context,
     String title,
     Map<String, dynamic> gameData,
-    ResponsiveHelper rh, {
-    bool showLeave = false,
-  }) {
+    ResponsiveHelper rh,
+  ) {
     final int currentIndex = gameData['currentQuestionIndex'] ?? -1;
     final List<dynamic> order = gameData['questionOrder'] ?? [];
 
@@ -1632,7 +1719,7 @@ class _GameScreenState extends State<GameScreen> {
                 ),
                 Container(
                   decoration: BoxDecoration(
-                    color: Colors.redAccent.withOpacity(0.1),
+                    color: Colors.redAccent.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
@@ -1695,7 +1782,7 @@ class _GameScreenState extends State<GameScreen> {
                   if (score1 == score2 && score1 > 0) hasTie = true;
                 }
 
-                if (widget.isCreator &&
+                if (_isHost &&
                     allAnswered &&
                     isLastQuestion &&
                     !hasTie &&
@@ -1716,7 +1803,7 @@ class _GameScreenState extends State<GameScreen> {
                       child: ListView.separated(
                         padding: rh.padding(horizontal: 24),
                         itemCount: players.length,
-                        separatorBuilder: (_, __) =>
+                        separatorBuilder: (_, _) =>
                             SizedBox(height: rh.spacing(12)),
                         itemBuilder: (context, index) {
                           final p =
@@ -1736,18 +1823,18 @@ class _GameScreenState extends State<GameScreen> {
                           } else if (index == 2) {
                             positionColor = Colors.orange.shade300;
                           } else {
-                            positionColor = Colors.white.withOpacity(0.4);
+                            positionColor = Colors.white.withValues(alpha: 0.4);
                           }
 
                           return Container(
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.05),
+                              color: Colors.white.withValues(alpha: 0.05),
                               borderRadius: BorderRadius.circular(rh.scale(16)),
                               border: Border.all(
                                 color: isMe
                                     ? const Color.fromARGB(178, 255, 255, 255)
                                     : (pHasAnswered
-                                          ? Colors.green.withOpacity(0.3)
+                                          ? Colors.green.withValues(alpha: 0.3)
                                           : Colors.white10),
                                 width: isMe ? 2 : 1,
                               ),
@@ -1795,7 +1882,7 @@ class _GameScreenState extends State<GameScreen> {
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (widget.isCreator &&
+                                  if (_isHost &&
                                       pId != widget.userName) ...[
                                     SizedBox(width: rh.spacing(8)),
                                     IconButton(
@@ -1854,7 +1941,7 @@ class _GameScreenState extends State<GameScreen> {
       padding: rh.padding(all: 24),
       child: Column(
         children: [
-          if (widget.isCreator &&
+          if (_isHost &&
               gameData['status'] != 'finished' &&
               _localSeconds == 0 &&
               gameData['nextQuestionAt'] == null)
@@ -1954,7 +2041,9 @@ class _GameScreenState extends State<GameScreen> {
               width: double.infinity,
               height: rh.scale(60),
               child: ElevatedButton(
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () {
+                  _leaveTerminal();
+                },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.orange.shade800,
                   foregroundColor: Colors.white,
@@ -1978,51 +2067,8 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  void _handleGameFinished(Map<String, dynamic> gameData) {
+  void _handleGameFinished() {
     _isFinished = true;
-
-    if (widget.isCreator) {
-      FirebaseFirestore.instance
-          .collection('games')
-          .doc(widget.gameId)
-          .collection('players')
-          .get()
-          .then((snapshot) {
-            List<String> names = [];
-            List<String> uids = [];
-            Map<String, int> finalRankings = {};
-            Map<String, int> finalScores = {};
-
-            var docs = snapshot.docs;
-            var sortedDocs = docs.toList()
-              ..sort(
-                (a, b) =>
-                    (b.data()['score'] ?? 0).compareTo(a.data()['score'] ?? 0),
-              );
-
-            for (int i = 0; i < sortedDocs.length; i++) {
-              var data = sortedDocs[i].data();
-              String playerUid = data['userId']?.toString() ?? "NO_ID";
-
-              names.add(data['name'] ?? sortedDocs[i].id);
-              uids.add(playerUid);
-              finalRankings[playerUid] = i + 1;
-              finalScores[playerUid] = data['score'] ?? 0;
-            }
-
-            FirebaseFirestore.instance
-                .collection('games')
-                .doc(widget.gameId)
-                .update({
-                  'players_names': names,
-                  'players_ids': uids,
-                  'rankings': finalRankings,
-                  'scores': finalScores,
-                  'totalQuestions':
-                      (gameData['questionOrder'] as List?)?.length ?? 0,
-                });
-          });
-    }
 
     Future.delayed(const Duration(milliseconds: 500), () async {
       if (!mounted) return;
@@ -2068,7 +2114,7 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                   ),
                   Text(
-                    "${position}º",
+                    "$positionº",
                     style: TextStyle(
                       color: position == 1
                           ? Colors.yellowAccent
@@ -2090,7 +2136,7 @@ class _GameScreenState extends State<GameScreen> {
     final random = Random();
     final double cVal = q.correctValue.toDouble();
     final double vVal = q.variant.toDouble();
-    final double minV = q.minValue?.toDouble() ?? 0.0;
+    final double minV = q.minValue.toDouble();
     final double maxV = q.maxValue?.toDouble() ?? (cVal + 100.0);
 
     List<double> options = [];
