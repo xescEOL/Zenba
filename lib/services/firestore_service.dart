@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../questions_data.dart';
+import '../utils/app_version.dart';
 
 enum JoinGameStatus {
   joined,
@@ -14,6 +15,8 @@ enum JoinGameStatus {
   alreadyFinished,
   nameTaken,
   invalidName,
+  hostOutdated,
+  clientOutdated,
 }
 
 class JoinGameResult {
@@ -23,6 +26,13 @@ class JoinGameResult {
   const JoinGameResult(this.status, {this.gameId});
 
   bool get isSuccess => status == JoinGameStatus.joined && gameId != null;
+}
+
+class SubmitAnswerResult {
+  final int pointsWon;
+  final String? wildcardWon;
+
+  const SubmitAnswerResult({required this.pointsWon, this.wildcardWon});
 }
 
 class FirestoreService {
@@ -69,6 +79,7 @@ class FirestoreService {
       'status': 'waiting',
       'winCondition': isPointsMode ? 'points' : 'questions',
       'targetPoints': normalizedTarget,
+      'appVersion': kAppVersion,
       'createdAt': FieldValue.serverTimestamp(),
       'questionOrder': questionOrder,
       'currentQuestionIndex': -1,
@@ -95,7 +106,9 @@ class FirestoreService {
         .limit(1)
         .get();
 
-    if (snapshot.docs.isEmpty) return const JoinGameResult(JoinGameStatus.notFound);
+    if (snapshot.docs.isEmpty) {
+      return const JoinGameResult(JoinGameStatus.notFound);
+    }
 
     final gameRef = snapshot.docs.first.reference;
     final playersRef = gameRef.collection('players');
@@ -110,6 +123,17 @@ class FirestoreService {
 
       final gameData = gameSnap.data()!;
       final String status = (gameData['status'] as String?) ?? 'waiting';
+      final String hostVersion = (gameData['appVersion'] as String?) ?? '0.0.0';
+      final int versionComparison = compareAppVersions(
+        kAppVersion,
+        hostVersion,
+      );
+      if (versionComparison > 0) {
+        return const JoinGameResult(JoinGameStatus.hostOutdated);
+      }
+      if (versionComparison < 0) {
+        return const JoinGameResult(JoinGameStatus.clientOutdated);
+      }
       final playerRef = playersRef.doc(name);
       final existingSnap = await t.get(playerRef);
 
@@ -145,9 +169,9 @@ class FirestoreService {
         'score': 0,
         'lastAnsweredIndex': -1,
         'isCreator': false,
-        'wildcard5050Used': false,
-        'wildcardSecondChanceUsed': false,
-        'wildcardSkipUsed': false,
+        'wildcard5050Owned': false,
+        'wildcardSecondChanceOwned': false,
+        'wildcardSkipOwned': false,
         'lastSeen': FieldValue.serverTimestamp(),
       });
       return JoinGameResult(JoinGameStatus.joined, gameId: gameRef.id);
@@ -180,9 +204,9 @@ class FirestoreService {
           'score': 0,
           'lastAnsweredIndex': -1,
           'isCreator': isCreator,
-          'wildcard5050Used': false,
-          'wildcardSecondChanceUsed': false,
-          'wildcardSkipUsed': false,
+          'wildcard5050Owned': false,
+          'wildcardSecondChanceOwned': false,
+          'wildcardSkipOwned': false,
           'lastSeen': FieldValue.serverTimestamp(),
         });
     final prefs = await SharedPreferences.getInstance();
@@ -319,8 +343,7 @@ class FirestoreService {
       final now = DateTime.now();
       final candidates = playersSnap.docs
           .where(
-            (doc) =>
-                doc.id != hostName && _isPlayerActive(doc.data(), now),
+            (doc) => doc.id != hostName && _isPlayerActive(doc.data(), now),
           )
           .toList();
       if (candidates.isEmpty) return null;
@@ -387,7 +410,7 @@ class FirestoreService {
     return 0;
   }
 
-  Future<int?> submitAnswer(
+  Future<SubmitAnswerResult?> submitAnswer(
     String gameId,
     String userName,
     int qIndex,
@@ -401,7 +424,7 @@ class FirestoreService {
         .collection('players')
         .doc(userName);
 
-    return _db.runTransaction<int?>((t) async {
+    return _db.runTransaction<SubmitAnswerResult?>((t) async {
       final snap = await t.get(playerRef);
       if (!snap.exists) return null;
       final data = snap.data()!;
@@ -410,12 +433,39 @@ class FirestoreService {
       final int currentScore = (data['score'] as num?)?.toInt() ?? 0;
       final int pointsWon = calculatePoints(userValue, correctValue, variant);
 
-      t.update(playerRef, {
+      final Map<String, dynamic> updates = {
         'lastAnsweredIndex': qIndex,
-        'lastAnswer': userValue, // NUEVO: Guardar la respuesta
+        'lastAnswer': userValue,
         'score': currentScore + pointsWon,
-      });
-      return pointsWon;
+      };
+
+      String? wildcardWon;
+      if (pointsWon == 20) {
+        final List<String> availableWildcards = [];
+        if (data['wildcard5050Owned'] != true) {
+          availableWildcards.add('wildcard5050');
+        }
+        if (data['wildcardSecondChanceOwned'] != true) {
+          availableWildcards.add('wildcardSecondChance');
+        }
+        if (data['wildcardSkipOwned'] != true) {
+          availableWildcards.add('wildcardSkip');
+        }
+        if (availableWildcards.isNotEmpty) {
+          wildcardWon =
+              availableWildcards[Random().nextInt(availableWildcards.length)];
+          if (wildcardWon == 'wildcard5050') {
+            updates['wildcard5050Owned'] = true;
+          } else if (wildcardWon == 'wildcardSecondChance') {
+            updates['wildcardSecondChanceOwned'] = true;
+          } else if (wildcardWon == 'wildcardSkip') {
+            updates['wildcardSkipOwned'] = true;
+          }
+        }
+      }
+
+      t.update(playerRef, updates);
+      return SubmitAnswerResult(pointsWon: pointsWon, wildcardWon: wildcardWon);
     });
   }
 
@@ -439,9 +489,7 @@ class FirestoreService {
       for (final ref in playerRefs) {
         playerSnaps.add(await t.get(ref));
       }
-      final existingPlayers = playerSnaps
-          .where((snap) => snap.exists)
-          .toList()
+      final existingPlayers = playerSnaps.where((snap) => snap.exists).toList()
         ..sort((a, b) {
           final scoreA = (a.data()?['score'] as num?)?.toInt() ?? 0;
           final scoreB = (b.data()?['score'] as num?)?.toInt() ?? 0;
@@ -464,9 +512,10 @@ class FirestoreService {
 
       final int currentIdx =
           (gameData['currentQuestionIndex'] as num?)?.toInt() ?? -1;
-      final int orderLength =
-          (gameData['questionOrder'] as List?)?.length ?? 0;
-      final int playedQuestions = currentIdx >= 0 ? currentIdx + 1 : orderLength;
+      final int orderLength = (gameData['questionOrder'] as List?)?.length ?? 0;
+      final int playedQuestions = currentIdx >= 0
+          ? currentIdx + 1
+          : orderLength;
 
       t.update(gameRef, {
         'status': 'finished',
@@ -538,32 +587,36 @@ class FirestoreService {
       .orderBy('score', descending: true)
       .snapshots();
 
-  // Activar comodín 50/50
-  Future<void> useWildcard5050(String gameId, String userName) async {
-    await _db
+  Future<void> _consumeOwnedWildcard(
+    String gameId,
+    String userName,
+    String ownedField,
+  ) async {
+    final playerRef = _db
         .collection('games')
         .doc(gameId)
         .collection('players')
-        .doc(userName)
-        .update({'wildcard5050Used': true});
+        .doc(userName);
+    await _db.runTransaction((t) async {
+      final snap = await t.get(playerRef);
+      if (!snap.exists) return;
+      final data = snap.data()!;
+      if (data[ownedField] != true) return;
+      t.update(playerRef, {ownedField: false});
+    });
+  }
+
+  // Consumir comodín 50/50
+  Future<void> useWildcard5050(String gameId, String userName) async {
+    await _consumeOwnedWildcard(gameId, userName, 'wildcard5050Owned');
   }
 
   Future<void> useWildcardSecondChance(String gameId, String userName) async {
-    await _db
-        .collection('games')
-        .doc(gameId)
-        .collection('players')
-        .doc(userName)
-        .update({'wildcardSecondChanceUsed': true});
+    await _consumeOwnedWildcard(gameId, userName, 'wildcardSecondChanceOwned');
   }
 
-  // Activar comodín Skip
+  // Consumir comodín Skip
   Future<void> useWildcardSkip(String gameId, String userName) async {
-    await _db
-        .collection('games')
-        .doc(gameId)
-        .collection('players')
-        .doc(userName)
-        .update({'wildcardSkipUsed': true});
+    await _consumeOwnedWildcard(gameId, userName, 'wildcardSkipOwned');
   }
 }

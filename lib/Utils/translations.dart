@@ -77,6 +77,15 @@ class Translations {
       'close': 'Cerrar',
       'select_category': 'Selecciona Categoría',
       'skip_question': 'Saltar Pregunta',
+      'wildcard_won_title': '¡Has ganado un comodín!',
+      'wildcard_5050_name': 'Comodín 50/50',
+      'wildcard_5050_desc': 'Elimina dos de las cuatro opciones posibles.',
+      'wildcard_second_chance_name': 'Segunda oportunidad',
+      'wildcard_second_chance_desc':
+          'Muestra los puntos que obtendrías y te permite cambiar la respuesta.',
+      'wildcard_skip_name': 'Saltar pregunta',
+      'wildcard_skip_desc':
+          'Cambia la pregunta actual por otra de la misma categoría.',
       'no_questions_available':
           'No hay preguntas disponibles en esta categoría',
       'host_exit_title': 'Abandonar partida',
@@ -84,13 +93,19 @@ class Translations {
       'host_exit_delete': 'Borrar partida',
       'host_exit_transfer': 'Pasar host',
       'btn_cancel': 'Cancelar',
-      'host_transfer_no_players': 'No hay otros jugadores a los que pasar el host.',
+      'host_transfer_no_players':
+          'No hay otros jugadores a los que pasar el host.',
       'error_room_full': 'La sala está llena (30/30).',
       'error_game_started': 'La partida ya ha comenzado.',
       'error_game_finished': 'La partida ya ha finalizado.',
       'error_name_taken': 'Ese apodo ya está en uso en esta partida.',
       'error_invalid_name': 'Apodo no válido. No uses "/" ni nombres vacíos.',
-      'session_check_error': 'No se pudo comprobar la partida guardada. Puedes volver a intentarlo más tarde.',
+      'session_check_error':
+          'No se pudo comprobar la partida guardada. Puedes volver a intentarlo más tarde.',
+      'error_host_outdated':
+          'El anfitrión tiene una versión más antigua del juego. Debe actualizar la aplicación para que puedas unirte.',
+      'error_client_outdated':
+          'El anfitrión tiene una versión más nueva del juego. Debes actualizar la aplicación para poder entrar.',
       'victory_method': 'MÉTODO DE VICTORIA',
       'victory_by_questions': 'Por Preguntas',
       'victory_by_points': 'Por Puntos',
@@ -184,6 +199,15 @@ class Translations {
       'close': 'Tancar',
       'select_category': 'Selecciona Categoria',
       'skip_question': 'Saltar Pregunta',
+      'wildcard_won_title': 'Has guanyat un comodí!',
+      'wildcard_5050_name': 'Comodí 50/50',
+      'wildcard_5050_desc': 'Elimina dues de les quatre opcions possibles.',
+      'wildcard_second_chance_name': 'Segona oportunitat',
+      'wildcard_second_chance_desc':
+          'Mostra els punts que obtindries i et permet canviar la resposta.',
+      'wildcard_skip_name': 'Saltar pregunta',
+      'wildcard_skip_desc':
+          'Canvia la pregunta actual per una altra de la mateixa categoria.',
       'no_questions_available':
           'No hi ha preguntes disponibles en aquesta categoria',
       'host_exit_title': 'Abandonar partida',
@@ -191,13 +215,20 @@ class Translations {
       'host_exit_delete': 'Esborrar partida',
       'host_exit_transfer': 'Traspassar host',
       'btn_cancel': 'Cancel·lar',
-      'host_transfer_no_players': 'No hi ha altres jugadors a qui traspassar l\'host.',
+      'host_transfer_no_players':
+          'No hi ha altres jugadors a qui traspassar l\'host.',
       'error_room_full': 'La sala és plena (30/30).',
       'error_game_started': 'La partida ja ha començat.',
       'error_game_finished': 'La partida ja ha finalitzat.',
       'error_name_taken': 'Aquest àlies ja està en ús en aquesta partida.',
-      'error_invalid_name': 'Àlies no vàlid. No facis servir "/" ni noms buits.',
-      'session_check_error': 'No s\'ha pogut comprovar la partida desada. Ho pots tornar a provar més tard.',
+      'error_invalid_name':
+          'Àlies no vàlid. No facis servir "/" ni noms buits.',
+      'session_check_error':
+          'No s\'ha pogut comprovar la partida desada. Ho pots tornar a provar més tard.',
+      'error_host_outdated':
+          'L\'amfitrió té una versió més antiga del joc. Ha d\'actualitzar l\'aplicació perquè t\'hi puguis unir.',
+      'error_client_outdated':
+          'L\'amfitrió té una versió més nova del joc. Has d\'actualitzar l\'aplicació per poder entrar.',
       'victory_method': 'MÈTODE DE VICTÒRIA',
       'victory_by_questions': 'Per Preguntes',
       'victory_by_points': 'Per Punts',
@@ -291,19 +322,35 @@ class Translations {
       'close': 'Close',
       'select_category': 'Select Category',
       'skip_question': 'Skip Question',
+      'wildcard_won_title': 'You won a wildcard!',
+      'wildcard_5050_name': '50/50 Wildcard',
+      'wildcard_5050_desc': 'Eliminates two of the four possible options.',
+      'wildcard_second_chance_name': 'Second Chance',
+      'wildcard_second_chance_desc':
+          'Shows the points you would get and lets you change your answer.',
+      'wildcard_skip_name': 'Skip Question',
+      'wildcard_skip_desc':
+          'Replaces the current question with another one from the same category.',
       'no_questions_available': 'No questions available in this category',
       'host_exit_title': 'Leave game',
-      'host_exit_body': 'You are the host. What do you want to do with the game?',
+      'host_exit_body':
+          'You are the host. What do you want to do with the game?',
       'host_exit_delete': 'Delete game',
       'host_exit_transfer': 'Transfer host',
       'btn_cancel': 'Cancel',
-      'host_transfer_no_players': 'There are no other players to transfer the host to.',
+      'host_transfer_no_players':
+          'There are no other players to transfer the host to.',
       'error_room_full': 'The room is full (30/30).',
       'error_game_started': 'The game has already started.',
       'error_game_finished': 'The game has already finished.',
       'error_name_taken': 'That nickname is already in use in this game.',
       'error_invalid_name': 'Invalid nickname. Do not use "/" or empty names.',
-      'session_check_error': 'Could not check the saved game. You can try again later.',
+      'session_check_error':
+          'Could not check the saved game. You can try again later.',
+      'error_host_outdated':
+          'The host has an older version of the game. They must update the app so you can join.',
+      'error_client_outdated':
+          'The host has a newer version of the game. You must update the app to join.',
       'victory_method': 'VICTORY METHOD',
       'victory_by_questions': 'By Questions',
       'victory_by_points': 'By Points',
@@ -397,6 +444,15 @@ class Translations {
       'close': 'Chiudi',
       'select_category': 'Seleziona Categoria',
       'skip_question': 'Salta Domanda',
+      'wildcard_won_title': 'Hai vinto un comodino!',
+      'wildcard_5050_name': 'Comodino 50/50',
+      'wildcard_5050_desc': 'Elimina due delle quattro opzioni possibili.',
+      'wildcard_second_chance_name': 'Seconda occasione',
+      'wildcard_second_chance_desc':
+          'Mostra i punti che otterresti e ti permette di cambiare la risposta.',
+      'wildcard_skip_name': 'Salta domanda',
+      'wildcard_skip_desc':
+          'Sostituisce la domanda attuale con un\'altra della stessa categoria.',
       'no_questions_available':
           'Nessuna domanda disponibile in questa categoria',
       'host_exit_title': 'Abbandona partita',
@@ -404,19 +460,28 @@ class Translations {
       'host_exit_delete': 'Elimina partita',
       'host_exit_transfer': 'Passa host',
       'btn_cancel': 'Annulla',
-      'host_transfer_no_players': 'Non ci sono altri giocatori a cui passare l\'host.',
+      'host_transfer_no_players':
+          'Non ci sono altri giocatori a cui passare l\'host.',
       'error_room_full': 'La sala è piena (30/30).',
       'error_game_started': 'La partita è già iniziata.',
       'error_game_finished': 'La partita è già finita.',
       'error_name_taken': 'Quel soprannome è già in uso in questa partita.',
-      'error_invalid_name': 'Soprannome non valido. Non usare "/" o nomi vuoti.',
-      'session_check_error': 'Impossibile controllare la partita salvata. Puoi riprovare più tardi.',
+      'error_invalid_name':
+          'Soprannome non valido. Non usare "/" o nomi vuoti.',
+      'session_check_error':
+          'Impossibile controllare la partita salvata. Puoi riprovare più tardi.',
+      'error_host_outdated':
+          'L\'host ha una versione più vecchia del gioco. Deve aggiornare l\'app per permetterti di partecipare.',
+      'error_client_outdated':
+          'L\'host ha una versione più recente del gioco. Devi aggiornare l\'app per partecipare.',
       'victory_method': 'METODO DI VITTORIA',
       'victory_by_questions': 'Per Domande',
       'victory_by_points': 'Per Punti',
       'points_target_label': 'PUNTEGGIO PER VINCERE',
-      'questions_end_hint': 'La partita finisce dopo aver risposto a {count} domande',
-      'points_end_hint': 'La partita finisce quando qualcuno raggiunge {points} punti',
+      'questions_end_hint':
+          'La partita finisce dopo aver risposto a {count} domande',
+      'points_end_hint':
+          'La partita finisce quando qualcuno raggiunge {points} punti',
       'game_target_score': 'PUNTEGGIO DA RAGGIUNGERE: {points} PTS',
       'game_target_short': 'OBIETTIVO: {points}',
       'hist_title': 'Cronologia partite',
@@ -505,26 +570,45 @@ class Translations {
       'close': 'Fermer',
       'select_category': 'Sélectionner une catégorie',
       'skip_question': 'Passer la question',
+      'wildcard_won_title': 'Vous avez gagné un joker !',
+      'wildcard_5050_name': 'Joker 50/50',
+      'wildcard_5050_desc': 'Élimine deux des quatre options possibles.',
+      'wildcard_second_chance_name': 'Seconde chance',
+      'wildcard_second_chance_desc':
+          'Affiche les points que vous obtiendriez et vous permet de changer votre réponse.',
+      'wildcard_skip_name': 'Passer la question',
+      'wildcard_skip_desc':
+          'Remplace la question actuelle par une autre de la même catégorie.',
       'no_questions_available':
           'Aucune question disponible dans cette catégorie',
       'host_exit_title': 'Quitter la partie',
-      'host_exit_body': 'Vous êtes l\'hôte. Que voulez-vous faire de la partie ?',
+      'host_exit_body':
+          'Vous êtes l\'hôte. Que voulez-vous faire de la partie ?',
       'host_exit_delete': 'Supprimer la partie',
       'host_exit_transfer': 'Passer l\'hôte',
       'btn_cancel': 'Annuler',
-      'host_transfer_no_players': 'Il n\'y a aucun autre joueur à qui passer l\'hôte.',
+      'host_transfer_no_players':
+          'Il n\'y a aucun autre joueur à qui passer l\'hôte.',
       'error_room_full': 'La salle est pleine (30/30).',
       'error_game_started': 'La partie a déjà commencé.',
       'error_game_finished': 'La partie est déjà terminée.',
       'error_name_taken': 'Ce pseudo est déjà utilisé dans cette partie.',
-      'error_invalid_name': 'Pseudo invalide. N\'utilisez pas "/" ni de nom vide.',
-      'session_check_error': 'Impossible de vérifier la partie enregistrée. Vous pouvez réessayer plus tard.',
+      'error_invalid_name':
+          'Pseudo invalide. N\'utilisez pas "/" ni de nom vide.',
+      'session_check_error':
+          'Impossible de vérifier la partie enregistrée. Vous pouvez réessayer plus tard.',
+      'error_host_outdated':
+          'L\'hôte a une version plus ancienne du jeu. Il doit mettre à jour l\'application pour que vous puissiez le rejoindre.',
+      'error_client_outdated':
+          'L\'hôte a une version plus récente du jeu. Vous devez mettre à jour l\'application pour rejoindre.',
       'victory_method': 'MÉTHODE DE VICTOIRE',
       'victory_by_questions': 'Par Questions',
       'victory_by_points': 'Par Points',
       'points_target_label': 'SCORE POUR GAGNER',
-      'questions_end_hint': 'La partie se termine après avoir répondu à {count} questions',
-      'points_end_hint': 'La partie se termine quand quelqu\'un atteint {points} points',
+      'questions_end_hint':
+          'La partie se termine après avoir répondu à {count} questions',
+      'points_end_hint':
+          'La partie se termine quand quelqu\'un atteint {points} points',
       'game_target_score': 'SCORE À ATTEINDRE : {points} PTS',
       'game_target_short': 'OBJECTIF : {points}',
       'hist_title': 'Historique des parties',
@@ -614,25 +698,44 @@ class Translations {
       'close': 'Schließen',
       'select_category': 'Kategorie auswählen',
       'skip_question': 'Frage überspringen',
+      'wildcard_won_title': 'Du hast einen Joker gewonnen!',
+      'wildcard_5050_name': '50/50-Joker',
+      'wildcard_5050_desc': 'Entfernt zwei der vier möglichen Optionen.',
+      'wildcard_second_chance_name': 'Zweite Chance',
+      'wildcard_second_chance_desc':
+          'Zeigt die Punkte, die du erhalten würdest, und du kannst deine Antwort ändern.',
+      'wildcard_skip_name': 'Frage überspringen',
+      'wildcard_skip_desc':
+          'Ersetzt die aktuelle Frage durch eine andere aus derselben Kategorie.',
       'no_questions_available': 'Keine Fragen in dieser Kategorie verfügbar',
       'host_exit_title': 'Spiel verlassen',
-      'host_exit_body': 'Du bist der Host. Was möchtest du mit dem Spiel machen?',
+      'host_exit_body':
+          'Du bist der Host. Was möchtest du mit dem Spiel machen?',
       'host_exit_delete': 'Spiel löschen',
       'host_exit_transfer': 'Host übertragen',
       'btn_cancel': 'Abbrechen',
-      'host_transfer_no_players': 'Es gibt keine anderen Spieler, an die der Host übertragen werden kann.',
+      'host_transfer_no_players':
+          'Es gibt keine anderen Spieler, an die der Host übertragen werden kann.',
       'error_room_full': 'Der Raum ist voll (30/30).',
       'error_game_started': 'Das Spiel hat bereits begonnen.',
       'error_game_finished': 'Das Spiel ist bereits beendet.',
-      'error_name_taken': 'Dieser Nickname wird in diesem Spiel bereits verwendet.',
-      'error_invalid_name': 'Ungültiger Nickname. Verwende kein "/" oder leere Namen.',
-      'session_check_error': 'Das gespeicherte Spiel konnte nicht überprüft werden. Du kannst es später erneut versuchen.',
+      'error_name_taken':
+          'Dieser Nickname wird in diesem Spiel bereits verwendet.',
+      'error_invalid_name':
+          'Ungültiger Nickname. Verwende kein "/" oder leere Namen.',
+      'session_check_error':
+          'Das gespeicherte Spiel konnte nicht überprüft werden. Du kannst es später erneut versuchen.',
+      'error_host_outdated':
+          'Der Host hat eine ältere Version des Spiels. Er muss die App aktualisieren, damit du beitreten kannst.',
+      'error_client_outdated':
+          'Der Host hat eine neuere Version des Spiels. Du musst die App aktualisieren, um beizutreten.',
       'victory_method': 'SIEGMETHODE',
       'victory_by_questions': 'Nach Fragen',
       'victory_by_points': 'Nach Punkten',
       'points_target_label': 'PUNKTZAHL ZUM GEWINNEN',
       'questions_end_hint': 'Das Spiel endet nach {count} beantworteten Fragen',
-      'points_end_hint': 'Das Spiel endet, sobald jemand {points} Punkte erreicht',
+      'points_end_hint':
+          'Das Spiel endet, sobald jemand {points} Punkte erreicht',
       'game_target_score': 'ZIELPUNKTZAHL: {points} PTS',
       'game_target_short': 'ZIEL: {points}',
       'hist_title': 'Spielverlauf',
@@ -721,25 +824,42 @@ class Translations {
       'close': 'Fechar',
       'select_category': 'Selecionar Categoria',
       'skip_question': 'Pular Pergunta',
+      'wildcard_won_title': 'Você ganhou um curinga!',
+      'wildcard_5050_name': 'Curinga 50/50',
+      'wildcard_5050_desc': 'Elimina duas das quatro opções possíveis.',
+      'wildcard_second_chance_name': 'Segunda chance',
+      'wildcard_second_chance_desc':
+          'Mostra os pontos que você receberia e permite alterar sua resposta.',
+      'wildcard_skip_name': 'Pular pergunta',
+      'wildcard_skip_desc':
+          'Troca a pergunta atual por outra da mesma categoria.',
       'no_questions_available': 'Nenhuma pergunta disponível nesta categoria',
       'host_exit_title': 'Sair da partida',
       'host_exit_body': 'Você é o anfitrião. O que deseja fazer com a partida?',
       'host_exit_delete': 'Apagar partida',
       'host_exit_transfer': 'Transferir anfitrião',
       'btn_cancel': 'Cancelar',
-      'host_transfer_no_players': 'Não há outros jogadores para transferir o anfitrião.',
+      'host_transfer_no_players':
+          'Não há outros jogadores para transferir o anfitrião.',
       'error_room_full': 'A sala está cheia (30/30).',
       'error_game_started': 'A partida já começou.',
       'error_game_finished': 'A partida já terminou.',
       'error_name_taken': 'Esse apelido já está em uso nesta partida.',
       'error_invalid_name': 'Apelido inválido. Não use "/" nem nomes vazios.',
-      'session_check_error': 'Não foi possível verificar a partida salva. Você pode tentar novamente mais tarde.',
+      'session_check_error':
+          'Não foi possível verificar a partida salva. Você pode tentar novamente mais tarde.',
+      'error_host_outdated':
+          'O anfitrião tem uma versão mais antiga do jogo. Ele precisa atualizar a aplicação para que você possa entrar.',
+      'error_client_outdated':
+          'O anfitrião tem uma versão mais recente do jogo. Você precisa atualizar a aplicação para entrar.',
       'victory_method': 'MÉTODO DE VITÓRIA',
       'victory_by_questions': 'Por Perguntas',
       'victory_by_points': 'Por Pontos',
       'points_target_label': 'PONTUAÇÃO PARA GANHAR',
-      'questions_end_hint': 'A partida termina após responder a {count} perguntas',
-      'points_end_hint': 'A partida termina quando alguém chega a {points} pontos',
+      'questions_end_hint':
+          'A partida termina após responder a {count} perguntas',
+      'points_end_hint':
+          'A partida termina quando alguém chega a {points} pontos',
       'game_target_score': 'PONTUAÇÃO PARA ATINGIR: {points} PTS',
       'game_target_short': 'META: {points}',
       'hist_title': 'Histórico de partidas',
@@ -827,6 +947,13 @@ class Translations {
       'close': '关闭',
       'select_category': '选择类别',
       'skip_question': '跳过问题',
+      'wildcard_won_title': '你获得了一个道具！',
+      'wildcard_5050_name': '50/50 道具',
+      'wildcard_5050_desc': '排除四个可能选项中的两个。',
+      'wildcard_second_chance_name': '第二次机会',
+      'wildcard_second_chance_desc': '显示你将获得的分数，并允许你更改答案。',
+      'wildcard_skip_name': '跳过问题',
+      'wildcard_skip_desc': '将当前问题换成同一类别的另一道题。',
       'no_questions_available': '此类别中没有可用的问题',
       'host_exit_title': '离开游戏',
       'host_exit_body': '你是房主。你想如何处理这个游戏？',
@@ -840,6 +967,8 @@ class Translations {
       'error_name_taken': '该昵称在此游戏中已被使用。',
       'error_invalid_name': '昵称无效。请勿使用“/”或空名称。',
       'session_check_error': '无法检查已保存的游戏。你可以稍后再试。',
+      'error_host_outdated': '主机使用的是旧版游戏。主机必须更新应用，您才能加入。',
+      'error_client_outdated': '主机使用的是新版游戏。您必须更新应用才能加入。',
       'victory_method': '胜利方式',
       'victory_by_questions': '按问题数',
       'victory_by_points': '按分数',

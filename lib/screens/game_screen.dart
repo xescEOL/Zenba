@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/firestore_service.dart';
 import '../questions_data.dart';
@@ -30,6 +31,7 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> {
   String _currentLang = 'en';
   final FirestoreService _fs = FirestoreService();
+  final AudioPlayer _maxPointsPlayer = AudioPlayer();
   final ScrollController _leaderboardController = ScrollController();
   late Stream<DocumentSnapshot> _gameStream;
   late Stream<DocumentSnapshot> _myPlayerStream;
@@ -38,7 +40,7 @@ class _GameScreenState extends State<GameScreen> {
   Timer? _answerTimer;
   Timer? _presenceTimer;
   int _localSeconds = 0;
-  int _answerSeconds = 20;
+  final ValueNotifier<int> _answerSecondsNotifier = ValueNotifier<int>(20);
   dynamic _lastTimestamp;
   bool _isFinished = false;
   bool _isHost = false;
@@ -49,13 +51,26 @@ class _GameScreenState extends State<GameScreen> {
   bool _checkingHost = false;
   int? _submittedIndex;
 
-  double _selectedValue = 0.0;
+  final ValueNotifier<double> _selectedValueNotifier = ValueNotifier<double>(
+    0.0,
+  );
+  final ValueNotifier<int> _selectedWheelIndexNotifier = ValueNotifier<int>(10);
   List<double> _currentWheelValues = [];
   FixedExtentScrollController? _scrollController;
-  int _selectedWheelIndex = 10;
   int _lastInitializedIndex = -2;
   int _lastInitializedQuestionDataIndex = -1;
   int _wheelRequestId = 0;
+
+  static const Map<String, String> _wildcardNameKeys = {
+    'wildcard5050': 'wildcard_5050_name',
+    'wildcardSecondChance': 'wildcard_second_chance_name',
+    'wildcardSkip': 'wildcard_skip_name',
+  };
+  static const Map<String, String> _wildcardDescKeys = {
+    'wildcard5050': 'wildcard_5050_desc',
+    'wildcardSecondChance': 'wildcard_second_chance_desc',
+    'wildcardSkip': 'wildcard_skip_desc',
+  };
 
   // Variables para comodines
   bool _wildcard5050Active = false;
@@ -126,12 +141,22 @@ class _GameScreenState extends State<GameScreen> {
     return value.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
   }
 
+  Future<void> _playMaxPointsSound() async {
+    try {
+      await _maxPointsPlayer.stop();
+      await _maxPointsPlayer.play(AssetSource('audio/maxpoints.mp3'));
+    } catch (e) {
+      debugPrint('Error reproduint el so de màxima puntuació: $e');
+    }
+  }
+
   void _showResultPopup(
     double userValue,
     double correctValue,
     String units,
-    int pointsWon,
-  ) {
+    int pointsWon, {
+    String? wonWildcard,
+  }) {
     OverlayEntry? overlayEntry;
     overlayEntry = OverlayEntry(
       builder: (context) {
@@ -206,6 +231,62 @@ class _GameScreenState extends State<GameScreen> {
                           color: Colors.amberAccent,
                           fontWeight: FontWeight.bold,
                           fontSize: rh.fontSize(12),
+                        ),
+                      ),
+                    ),
+                  if (pointsWon == 20 && wonWildcard != null)
+                    Padding(
+                      padding: EdgeInsets.only(top: rh.spacing(12)),
+                      child: Container(
+                        padding: rh.padding(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(rh.scale(12)),
+                          border: Border.all(
+                            color: Colors.amber.withValues(alpha: 0.7),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              Translations.getText(
+                                'wildcard_won_title',
+                                _currentLang,
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.amberAccent,
+                                fontWeight: FontWeight.bold,
+                                fontSize: rh.fontSize(14),
+                              ),
+                            ),
+                            SizedBox(height: rh.spacing(4)),
+                            Text(
+                              Translations.getText(
+                                _wildcardNameKeys[wonWildcard] ?? '',
+                                _currentLang,
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: rh.fontSize(14),
+                              ),
+                            ),
+                            SizedBox(height: rh.spacing(2)),
+                            Text(
+                              Translations.getText(
+                                _wildcardDescKeys[wonWildcard] ?? '',
+                                _currentLang,
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: rh.fontSize(11),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -554,7 +635,7 @@ class _GameScreenState extends State<GameScreen> {
     _answerTimer?.cancel();
 
     try {
-      final int? pointsWon = await _fs.submitAnswer(
+      final SubmitAnswerResult? answerResult = await _fs.submitAnswer(
         widget.gameId,
         widget.userName,
         currentIndex,
@@ -563,12 +644,16 @@ class _GameScreenState extends State<GameScreen> {
         currentQuestion.variant.toDouble(),
       );
       if (!mounted) return;
-      if (pointsWon != null) {
+      if (answerResult != null) {
+        if (answerResult.pointsWon == 20) {
+          _playMaxPointsSound();
+        }
         _showResultPopup(
           userValue,
           currentQuestion.correctValue.toDouble(),
           localizedQuestionUnit(currentQuestion.units, _currentLang),
-          pointsWon,
+          answerResult.pointsWon,
+          wonWildcard: answerResult.wildcardWon,
         );
       }
     } catch (e) {
@@ -587,25 +672,25 @@ class _GameScreenState extends State<GameScreen> {
   void _startAnswerTimer(int currentIndex, Question q) {
     _answerTimer?.cancel();
     int initialTime = _wildcard5050Active ? 30 : 20;
-    setState(() => _answerSeconds = initialTime);
+    _answerSecondsNotifier.value = initialTime;
 
     _answerTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
         return;
       }
-      if (_answerSeconds <= 1) {
+      if (_answerSecondsNotifier.value <= 1) {
         timer.cancel();
-        setState(() => _answerSeconds = 0);
+        _answerSecondsNotifier.value = 0;
         if (_submittedIndex != currentIndex) {
           _submitCurrentAnswer(
             currentIndex: currentIndex,
             currentQuestion: q,
-            userValue: _selectedValue,
+            userValue: _selectedValueNotifier.value,
           );
         }
       } else {
-        setState(() => _answerSeconds--);
+        _answerSecondsNotifier.value--;
       }
     });
   }
@@ -667,8 +752,8 @@ class _GameScreenState extends State<GameScreen> {
         _lastInitializedQuestionDataIndex = questionDataIndex;
         _submittedIndex = null;
         _currentWheelValues = newValues;
-        _selectedWheelIndex = initialScrollIndex;
-        _selectedValue = newValues[initialScrollIndex];
+        _selectedWheelIndexNotifier.value = initialScrollIndex;
+        _selectedValueNotifier.value = newValues[initialScrollIndex];
 
         _scrollController?.dispose();
         _scrollController = FixedExtentScrollController(
@@ -900,6 +985,10 @@ class _GameScreenState extends State<GameScreen> {
     _countdownTimer?.cancel();
     _answerTimer?.cancel();
     _presenceTimer?.cancel();
+    _answerSecondsNotifier.dispose();
+    _selectedValueNotifier.dispose();
+    _selectedWheelIndexNotifier.dispose();
+    _maxPointsPlayer.dispose();
     _scrollController?.dispose();
     if (!_cleanupHandled) {
       _fs.leaveGame(
@@ -921,12 +1010,12 @@ class _GameScreenState extends State<GameScreen> {
     required bool compact,
   }) {
     final bool can5050 =
-        !(playerData['wildcard5050Used'] ?? false) && !_wildcard5050Active;
+        playerData['wildcard5050Owned'] == true && !_wildcard5050Active;
     final bool canSecondChance =
-        !(playerData['wildcardSecondChanceUsed'] ?? false) &&
+        playerData['wildcardSecondChanceOwned'] == true &&
         !_wildcardSecondChanceActive;
     final bool canSkip =
-        !(playerData['wildcardSkipUsed'] ?? false) && !_wildcardSkipActive;
+        playerData['wildcardSkipOwned'] == true && !_wildcardSkipActive;
     final double size = compact ? 44 : 48;
     final double gap = compact ? 12 : 16;
 
@@ -934,7 +1023,7 @@ class _GameScreenState extends State<GameScreen> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         _buildWildcardButton(
-          icon: Icons.check_box_outline_blank,
+          icon: Icons.view_headline,
           color: const Color(0xFFA855F7),
           enabled: can5050,
           size: size,
@@ -946,8 +1035,8 @@ class _GameScreenState extends State<GameScreen> {
               _wildcard5050Active = true;
               _fourOptions = _generate4Options(currentQuestion);
               _selectedOption = null;
-              _answerSeconds = 30;
             });
+            _answerSecondsNotifier.value = 30;
             _fs.useWildcard5050(widget.gameId, widget.userName);
           },
         ),
@@ -966,7 +1055,7 @@ class _GameScreenState extends State<GameScreen> {
             });
             _fs.useWildcardSecondChance(widget.gameId, widget.userName);
             _showPointsPreview(
-              _selectedValue,
+              _selectedValueNotifier.value,
               currentQuestion.correctValue.toDouble(),
               currentQuestion.variant.toDouble(),
               localizedQuestionUnit(currentQuestion.units, _currentLang),
@@ -1111,8 +1200,8 @@ class _GameScreenState extends State<GameScreen> {
                 onTap: () {
                   setState(() {
                     _selectedOption = value;
-                    _selectedValue = value;
                   });
+                  _selectedValueNotifier.value = value;
                 },
               ),
             );
@@ -1423,49 +1512,60 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  Widget _buildAnswerTimer({
+    required bool compact,
+    required ResponsiveHelper rh,
+  }) {
+    final double timerSize = compact ? 46.0 : 56.0;
+    return SizedBox(
+      width: timerSize,
+      height: timerSize,
+      child: ValueListenableBuilder<int>(
+        valueListenable: _answerSecondsNotifier,
+        builder: (context, seconds, _) {
+          final double progress = ((20 - seconds) / 20)
+              .clamp(0.0, 1.0)
+              .toDouble();
+          final Color timerColor = seconds > 5
+              ? const Color(0xFF2CC7C2)
+              : Colors.redAccent;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              SizedBox.expand(
+                child: CircularProgressIndicator(
+                  value: progress,
+                  strokeWidth: compact ? 4.0 : 5.0,
+                  strokeCap: StrokeCap.round,
+                  backgroundColor: Colors.white.withValues(alpha: 0.1),
+                  valueColor: AlwaysStoppedAnimation<Color>(timerColor),
+                ),
+              ),
+              Text(
+                "$seconds",
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: rh.fontSize(compact ? 16 : 20),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildQuestionCard(
     Question currentQuestion,
     ResponsiveHelper rh, {
     required bool compact,
     required String questionText,
   }) {
-    final double progress = ((20 - _answerSeconds) / 20)
-        .clamp(0.0, 1.0)
-        .toDouble();
-    final Color timerColor = _answerSeconds > 5
-        ? const Color(0xFF2CC7C2)
-        : Colors.redAccent;
     final double questionFontSize = rh.fontSize(
       compact
           ? (questionText.length > 70 ? 14 : 16)
           : (questionText.length > 80 ? 17 : 19),
-    );
-    final double timerSize = compact ? 46.0 : 56.0;
-    final Widget timer = SizedBox(
-      width: timerSize,
-      height: timerSize,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          SizedBox.expand(
-            child: CircularProgressIndicator(
-              value: progress,
-              strokeWidth: compact ? 4.0 : 5.0,
-              strokeCap: StrokeCap.round,
-              backgroundColor: Colors.white.withValues(alpha: 0.1),
-              valueColor: AlwaysStoppedAnimation<Color>(timerColor),
-            ),
-          ),
-          Text(
-            "$_answerSeconds",
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-              fontSize: rh.fontSize(compact ? 16 : 20),
-            ),
-          ),
-        ],
-      ),
     );
 
     return Container(
@@ -1495,7 +1595,7 @@ class _GameScreenState extends State<GameScreen> {
       ),
       child: Column(
         children: [
-          timer,
+          _buildAnswerTimer(compact: compact, rh: rh),
           SizedBox(height: compact ? 12 : 16),
           Text(
             questionText.toUpperCase(),
@@ -1633,46 +1733,51 @@ class _GameScreenState extends State<GameScreen> {
                         ),
                       ],
                     ),
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 12 : 16,
-                        ),
-                        backgroundColor: const Color(0xFFF57C00),
-                        disabledBackgroundColor: const Color(
-                          0xFFB35C00,
-                        ).withValues(alpha: 0.6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            rh.scale(compact ? 22 : 26),
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _selectedValueNotifier,
+                      builder: (context, selectedValue, _) {
+                        return ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 12 : 16,
+                            ),
+                            backgroundColor: const Color(0xFFF57C00),
+                            disabledBackgroundColor: const Color(
+                              0xFFB35C00,
+                            ).withValues(alpha: 0.6),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                rh.scale(compact ? 22 : 26),
+                              ),
+                            ),
+                            elevation: 0,
                           ),
-                        ),
-                        elevation: 0,
-                      ),
-                      onPressed: _submittedIndex == currentIndex
-                          ? null
-                          : () {
-                              _submitCurrentAnswer(
-                                currentIndex: currentIndex,
-                                currentQuestion: currentQuestion,
-                                userValue: _selectedValue,
-                              );
-                            },
-                      child: Center(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${localizedQuestionUnit(currentQuestion.units, _currentLang).toUpperCase()}",
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: rh.fontSize(compact ? 16 : 18),
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 0.8,
+                          onPressed: _submittedIndex == currentIndex
+                              ? null
+                              : () {
+                                  _submitCurrentAnswer(
+                                    currentIndex: currentIndex,
+                                    currentQuestion: currentQuestion,
+                                    userValue: _selectedValueNotifier.value,
+                                  );
+                                },
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(selectedValue)} ${localizedQuestionUnit(currentQuestion.units, _currentLang).toUpperCase()}",
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: rh.fontSize(compact ? 16 : 18),
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1686,17 +1791,15 @@ class _GameScreenState extends State<GameScreen> {
 
   void _onWheelSelected(int index) {
     if (index < 0 || index >= _currentWheelValues.length) return;
-    if (index == _selectedWheelIndex) return;
+    if (index == _selectedWheelIndexNotifier.value) return;
     HapticFeedback.selectionClick();
-    setState(() {
-      _selectedWheelIndex = index;
-      _selectedValue = _currentWheelValues[index];
-    });
+    _selectedWheelIndexNotifier.value = index;
+    _selectedValueNotifier.value = _currentWheelValues[index];
   }
 
   void _snapWheelTo(int index) {
     if (index < 0 || index >= _currentWheelValues.length) return;
-    if (index == _selectedWheelIndex) return;
+    if (index == _selectedWheelIndexNotifier.value) return;
     final controller = _scrollController;
     if (controller != null && controller.hasClients) {
       controller.animateToItem(
@@ -1706,48 +1809,9 @@ class _GameScreenState extends State<GameScreen> {
       );
     } else {
       HapticFeedback.selectionClick();
-      setState(() {
-        _selectedWheelIndex = index;
-        _selectedValue = _currentWheelValues[index];
-      });
+      _selectedWheelIndexNotifier.value = index;
+      _selectedValueNotifier.value = _currentWheelValues[index];
     }
-  }
-
-  Widget _buildWheelItem(int index, {required double fontSize}) {
-    final bool isSelected = index == _selectedWheelIndex;
-    final int distance = (index - _selectedWheelIndex).abs();
-    final double opacity = isSelected
-        ? 0.0
-        : distance == 1
-        ? 0.78
-        : distance == 2
-        ? 0.5
-        : 0.28;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: isSelected ? null : () => _snapWheelTo(index),
-      child: Opacity(
-        opacity: opacity,
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Text(
-                _formatValue(_currentWheelValues[index]),
-                style: TextStyle(
-                  color: const Color(0xFF93A8B1),
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w600,
-                  height: 1.0,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _buildWheelView(
@@ -1755,133 +1819,15 @@ class _GameScreenState extends State<GameScreen> {
     ResponsiveHelper rh, {
     required bool compact,
   }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final double availableHeight = constraints.maxHeight;
-        final double availableWidth = constraints.maxWidth;
-        final double maxTrackHeight = compact ? 240.0 : 310.0;
-        final double trackHeight = availableHeight > maxTrackHeight
-            ? maxTrackHeight
-            : availableHeight;
-        if (trackHeight <= 0) return const SizedBox.shrink();
-
-        final double itemExtent = trackHeight / 5.0;
-        final double trackWidth = (availableWidth * (compact ? 0.25 : 0.28))
-            .clamp(compact ? 72.0 : 92.0, compact ? 96.0 : 120.0)
-            .toDouble();
-        final double pillWidth = availableWidth * 0.82;
-        final double pillHeight = (itemExtent * 1.12)
-            .clamp(compact ? 38.0 : 52.0, compact ? 54.0 : 68.0)
-            .toDouble();
-        final double selectedFontSize = (pillHeight * 0.67)
-            .clamp(compact ? 24.0 : 36.0, compact ? 34.0 : 46.0)
-            .toDouble();
-        final double neighborFontSize = (selectedFontSize * 0.52)
-            .clamp(compact ? 12.0 : 18.0, compact ? 17.0 : 24.0)
-            .toDouble();
-
-        return Center(
-          child: SizedBox(
-            height: trackHeight,
-            width: double.infinity,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox(
-                  width: trackWidth,
-                  height: trackHeight,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(trackWidth * 0.42),
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xE61A2C35), Color(0xE6101C24)],
-                      ),
-                      border: Border.all(
-                        color: const Color(0xFF2CC7C2).withValues(alpha: 0.55),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 18,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(trackWidth * 0.42),
-                      child: ShaderMask(
-                        blendMode: BlendMode.dstIn,
-                        shaderCallback: (Rect bounds) => LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: const [
-                            Colors.transparent,
-                            Colors.black,
-                            Colors.black,
-                            Colors.transparent,
-                          ],
-                          stops: const [0.0, 0.12, 0.88, 1.0],
-                        ).createShader(bounds),
-                        child: ListWheelScrollView.useDelegate(
-                          controller: _scrollController,
-                          itemExtent: itemExtent,
-                          perspective: 0.002,
-                          diameterRatio: 1.4,
-                          physics: const FixedExtentScrollPhysics(),
-                          onSelectedItemChanged: _onWheelSelected,
-                          childDelegate: ListWheelChildBuilderDelegate(
-                            childCount: _currentWheelValues.length,
-                            builder: (context, index) => _buildWheelItem(
-                              index,
-                              fontSize: neighborFontSize,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Container(
-                  width: pillWidth,
-                  height: pillHeight,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF12B5AC),
-                    borderRadius: BorderRadius.circular(pillHeight / 2),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF12B5AC).withValues(alpha: 0.28),
-                        blurRadius: 18,
-                        spreadRadius: 1,
-                      ),
-                    ],
-                  ),
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          _formatValue(_selectedValue),
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: selectedFontSize,
-                            fontWeight: FontWeight.w900,
-                            height: 1.0,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    return _QuestionWheel(
+      values: _currentWheelValues,
+      controller: _scrollController,
+      selectedIndexNotifier: _selectedWheelIndexNotifier,
+      selectedValueNotifier: _selectedValueNotifier,
+      onSelectedItemChanged: _onWheelSelected,
+      onTapItem: _snapWheelTo,
+      formatValue: _formatValue,
+      compact: compact,
     );
   }
 
@@ -2427,5 +2373,260 @@ class _GameScreenState extends State<GameScreen> {
 
     options.shuffle();
     return options;
+  }
+}
+
+class _QuestionWheel extends StatefulWidget {
+  final List<double> values;
+  final FixedExtentScrollController? controller;
+  final ValueNotifier<int> selectedIndexNotifier;
+  final ValueNotifier<double> selectedValueNotifier;
+  final ValueChanged<int> onSelectedItemChanged;
+  final ValueChanged<int> onTapItem;
+  final String Function(double) formatValue;
+  final bool compact;
+
+  const _QuestionWheel({
+    required this.values,
+    required this.controller,
+    required this.selectedIndexNotifier,
+    required this.selectedValueNotifier,
+    required this.onSelectedItemChanged,
+    required this.onTapItem,
+    required this.formatValue,
+    required this.compact,
+  });
+
+  @override
+  State<_QuestionWheel> createState() => _QuestionWheelState();
+}
+
+class _QuestionWheelState extends State<_QuestionWheel> {
+  static const LinearGradient _wheelFadeGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      Colors.transparent,
+      Colors.black,
+      Colors.black,
+      Colors.transparent,
+    ],
+    stops: [0.0, 0.12, 0.88, 1.0],
+  );
+
+  Widget? _cachedTrack;
+  List<double>? _cachedValues;
+  FixedExtentScrollController? _cachedController;
+  double? _cachedTrackWidth;
+  double? _cachedTrackHeight;
+  double? _cachedItemExtent;
+  double? _cachedNeighborFontSize;
+
+  Widget _buildWheelItem(int index, double fontSize) {
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.selectedIndexNotifier,
+      builder: (context, selectedIndex, _) {
+        final bool isSelected = index == selectedIndex;
+        final int distance = (index - selectedIndex).abs();
+        final double opacity = isSelected
+            ? 0.0
+            : distance == 1
+            ? 0.78
+            : distance == 2
+            ? 0.5
+            : 0.28;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: isSelected ? null : () => widget.onTapItem(index),
+          child: Opacity(
+            opacity: opacity,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    widget.formatValue(widget.values[index]),
+                    style: TextStyle(
+                      color: const Color(0xFF93A8B1),
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w600,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _createTrack({
+    required double trackWidth,
+    required double trackHeight,
+    required double itemExtent,
+    required double neighborFontSize,
+  }) {
+    // New key ensures the ListWheelScrollView creates a fresh scroll position
+    // so a new FixedExtentScrollController's initialItem is applied on skip or
+    // question change instead of keeping the previous question's scroll offset.
+    return SizedBox(
+      key: UniqueKey(),
+      width: trackWidth,
+      height: trackHeight,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(trackWidth * 0.42),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xE61A2C35), Color(0xE6101C24)],
+          ),
+          border: Border.all(
+            color: const Color(0xFF2CC7C2).withValues(alpha: 0.55),
+            width: 1.5,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 18,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(trackWidth * 0.42),
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (Rect bounds) =>
+                _wheelFadeGradient.createShader(bounds),
+            child: ListWheelScrollView.useDelegate(
+              controller: widget.controller,
+              itemExtent: itemExtent,
+              perspective: 0.002,
+              diameterRatio: 1.4,
+              physics: const FixedExtentScrollPhysics(),
+              onSelectedItemChanged: (index) =>
+                  widget.onSelectedItemChanged(index),
+              childDelegate: ListWheelChildBuilderDelegate(
+                childCount: widget.values.length,
+                builder: (context, index) =>
+                    _buildWheelItem(index, neighborFontSize),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double availableHeight = constraints.maxHeight;
+        final double availableWidth = constraints.maxWidth;
+        final double maxTrackHeight = widget.compact ? 240.0 : 310.0;
+        final double trackHeight = availableHeight > maxTrackHeight
+            ? maxTrackHeight
+            : availableHeight;
+        if (trackHeight <= 0) return const SizedBox.shrink();
+
+        final double itemExtent = trackHeight / 5.0;
+        final double trackWidth =
+            (availableWidth * (widget.compact ? 0.25 : 0.28))
+                .clamp(
+                  widget.compact ? 72.0 : 92.0,
+                  widget.compact ? 96.0 : 120.0,
+                )
+                .toDouble() +
+            10.0;
+        final double pillWidth = availableWidth * 0.82;
+        final double pillHeight = (itemExtent * 1.12)
+            .clamp(widget.compact ? 38.0 : 52.0, widget.compact ? 54.0 : 68.0)
+            .toDouble();
+        final double selectedFontSize = (pillHeight * 0.67)
+            .clamp(widget.compact ? 24.0 : 36.0, widget.compact ? 34.0 : 46.0)
+            .toDouble();
+        final double neighborFontSize = (selectedFontSize * 0.52)
+            .clamp(widget.compact ? 12.0 : 18.0, widget.compact ? 17.0 : 24.0)
+            .toDouble();
+
+        final bool trackChanged =
+            _cachedTrack == null ||
+            !identical(_cachedValues, widget.values) ||
+            !identical(_cachedController, widget.controller) ||
+            _cachedTrackWidth != trackWidth ||
+            _cachedTrackHeight != trackHeight ||
+            _cachedItemExtent != itemExtent ||
+            _cachedNeighborFontSize != neighborFontSize;
+        if (trackChanged) {
+          _cachedValues = widget.values;
+          _cachedController = widget.controller;
+          _cachedTrackWidth = trackWidth;
+          _cachedTrackHeight = trackHeight;
+          _cachedItemExtent = itemExtent;
+          _cachedNeighborFontSize = neighborFontSize;
+          _cachedTrack = _createTrack(
+            trackWidth: trackWidth,
+            trackHeight: trackHeight,
+            itemExtent: itemExtent,
+            neighborFontSize: neighborFontSize,
+          );
+        }
+
+        return Center(
+          child: SizedBox(
+            height: trackHeight,
+            width: double.infinity,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                _cachedTrack!,
+                Container(
+                  width: pillWidth,
+                  height: pillHeight,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF12B5AC),
+                    borderRadius: BorderRadius.circular(pillHeight / 2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF12B5AC).withValues(alpha: 0.28),
+                        blurRadius: 18,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: widget.selectedValueNotifier,
+                          builder: (context, selectedValue, _) => Text(
+                            widget.formatValue(selectedValue),
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: selectedFontSize,
+                              fontWeight: FontWeight.w900,
+                              height: 1.0,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }

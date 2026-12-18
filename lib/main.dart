@@ -11,6 +11,7 @@ import 'screens/join_game_screen.dart';
 import 'screens/lobby_screen.dart';
 import 'screens/game_screen.dart';
 import 'services/firestore_service.dart';
+import 'utils/app_version.dart';
 import 'utils/host_exit_dialog.dart';
 import 'utils/responsive_helper.dart';
 import 'utils/translations.dart';
@@ -109,6 +110,37 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           final data = doc.data() as Map<String, dynamic>;
           final String status = (data['status'] as String?) ?? 'waiting';
           final bool isCreator = data['creator'] == savedUser;
+          final String hostVersion = (data['appVersion'] as String?) ?? '0.0.0';
+          final int versionComparison = compareAppVersions(
+            kAppVersion,
+            hostVersion,
+          );
+          if (status != 'finished' && versionComparison != 0) {
+            final String messageKey = versionComparison > 0
+                ? 'error_host_outdated'
+                : 'error_client_outdated';
+            if (versionComparison > 0) {
+              await prefs.remove('currentGameId');
+              await prefs.remove('currentUserName');
+            }
+            if (!mounted) return;
+            setState(() => _isCheckingSession = false);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    Translations.getText(messageKey, _currentLang),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  backgroundColor: Colors.pinkAccent,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            });
+            return;
+          }
           setState(() => _isCheckingSession = false);
           _showReconnectionDialog(savedGameId, savedUser, isCreator, status);
           return;
@@ -439,8 +471,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                                     compact: compact,
                                     onPressed: () => _navigateTo(
                                       context,
-                                      (name) =>
-                                          JoinGameScreen(userName: name),
+                                      (name) => JoinGameScreen(userName: name),
                                     ),
                                   ),
                                   SizedBox(height: compact ? 14 : 30),
@@ -459,7 +490,8 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                                           context,
                                           (name) => HistoryScreen(
                                             userName: name,
-                                            userId: FirebaseAuth
+                                            userId:
+                                                FirebaseAuth
                                                     .instance
                                                     .currentUser
                                                     ?.uid ??
@@ -502,10 +534,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     );
   }
 
-  Widget _buildNameInput({
-    required double height,
-    required bool compact,
-  }) {
+  Widget _buildNameInput({required double height, required bool compact}) {
     return Container(
       height: height,
       decoration: BoxDecoration(

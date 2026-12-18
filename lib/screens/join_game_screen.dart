@@ -70,10 +70,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
         } else {
           setState(() => _isLoading = false);
           _showErrorSnackBar(
-            Translations.getText(
-              _errorKeyFor(result.status),
-              _currentLang,
-            ),
+            Translations.getText(_errorKeyFor(result.status), _currentLang),
           );
         }
       } catch (e) {
@@ -96,6 +93,10 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
         return 'error_name_taken';
       case JoinGameStatus.invalidName:
         return 'error_invalid_name';
+      case JoinGameStatus.hostOutdated:
+        return 'error_host_outdated';
+      case JoinGameStatus.clientOutdated:
+        return 'error_client_outdated';
       case JoinGameStatus.notFound:
       case JoinGameStatus.joined:
         return 'error_invalid_code';
@@ -142,7 +143,8 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
               padding: EdgeInsets.only(
                 left: compact ? 16 : 30,
                 right: compact ? 16 : 30,
-                bottom: MediaQuery.of(context).padding.bottom + (compact ? 12 : 20),
+                bottom:
+                    MediaQuery.of(context).padding.bottom + (compact ? 12 : 20),
                 top: compact ? 6 : 10,
               ),
               color: const Color(0xFF0F1219),
@@ -186,9 +188,7 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
             opacity: 0.05,
           ),
         ),
-        child: _isLoading
-            ? _buildLoadingView()
-            : _buildJoinView(compact),
+        child: _isLoading ? _buildLoadingView() : _buildJoinView(compact),
       ),
     );
   }
