@@ -34,11 +34,14 @@ class FirestoreService {
   Future<String> createGame(
     int numQuestions,
     String creatorName,
-    List<int> selectedCategories,
-  ) async {
+    List<int> selectedCategories, {
+    String winCondition = 'questions',
+    int? targetPoints,
+  }) async {
     if (FirebaseAuth.instance.currentUser == null) {
       await FirebaseAuth.instance.signInAnonymously();
     }
+    final bool isPointsMode = winCondition == 'points';
     final gameRef = _db.collection('games').doc();
     // 1. Filtrar preguntas por las categorías seleccionadas
     List<int> filteredIndices = [];
@@ -51,14 +54,21 @@ class FirestoreService {
     // 2. Mezclamos los índices filtrados
     filteredIndices.shuffle();
 
-    // 3. Tomamos el número solicitado (o el máximo disponible si hay pocas)
-    int actualNum = min(numQuestions, filteredIndices.length);
-    List<int> questionOrder = filteredIndices.take(actualNum).toList();
+    // 3. En mode punts hi ha prou preguntes per poder arribar a l'objectiu
+    final int actualNum = isPointsMode
+        ? filteredIndices.length
+        : min(numQuestions, filteredIndices.length);
+    final List<int> questionOrder = filteredIndices.take(actualNum).toList();
+    final int? normalizedTarget = isPointsMode
+        ? ((((targetPoints ?? 50) / 50).round() * 50).clamp(50, 1500)).toInt()
+        : null;
 
     await gameRef.set({
       'gameCode': (100000 + Random().nextInt(900000)).toString(),
       'creator': creatorName,
       'status': 'waiting',
+      'winCondition': isPointsMode ? 'points' : 'questions',
+      'targetPoints': normalizedTarget,
       'createdAt': FieldValue.serverTimestamp(),
       'questionOrder': questionOrder,
       'currentQuestionIndex': -1,
@@ -415,6 +425,61 @@ class FirestoreService {
     });
   }
 
+  Future<void> finishGame(String gameId) async {
+    final gameRef = _db.collection('games').doc(gameId);
+    final playersSnap = await gameRef.collection('players').get();
+    final playerRefs = playersSnap.docs.map((doc) => doc.reference).toList();
+    await _db.runTransaction((t) async {
+      final gameSnap = await t.get(gameRef);
+      if (!gameSnap.exists) return;
+      final gameData = gameSnap.data()!;
+      if (gameData['status'] == 'finished') return;
+
+      final playerSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
+      for (final ref in playerRefs) {
+        playerSnaps.add(await t.get(ref));
+      }
+      final existingPlayers = playerSnaps
+          .where((snap) => snap.exists)
+          .toList()
+        ..sort((a, b) {
+          final scoreA = (a.data()?['score'] as num?)?.toInt() ?? 0;
+          final scoreB = (b.data()?['score'] as num?)?.toInt() ?? 0;
+          return scoreB.compareTo(scoreA);
+        });
+
+      final List<String> names = [];
+      final List<String> uids = [];
+      final Map<String, int> rankings = {};
+      final Map<String, int> scores = {};
+      for (int i = 0; i < existingPlayers.length; i++) {
+        final snap = existingPlayers[i];
+        final data = snap.data()!;
+        final String playerUid = data['userId']?.toString() ?? 'NO_ID';
+        names.add((data['name'] ?? snap.id).toString());
+        uids.add(playerUid);
+        rankings[playerUid] = i + 1;
+        scores[playerUid] = (data['score'] as num?)?.toInt() ?? 0;
+      }
+
+      final int currentIdx =
+          (gameData['currentQuestionIndex'] as num?)?.toInt() ?? -1;
+      final int orderLength =
+          (gameData['questionOrder'] as List?)?.length ?? 0;
+      final int playedQuestions = currentIdx >= 0 ? currentIdx + 1 : orderLength;
+
+      t.update(gameRef, {
+        'status': 'finished',
+        'nextQuestionAt': null,
+        'players_names': names,
+        'players_ids': uids,
+        'rankings': rankings,
+        'scores': scores,
+        'totalQuestions': playedQuestions > 0 ? playedQuestions : orderLength,
+      });
+    });
+  }
+
   Future<void> nextQuestion(
     String gameId,
     int nextIndex,
@@ -422,51 +487,7 @@ class FirestoreService {
   ) async {
     final gameRef = _db.collection('games').doc(gameId);
     if (nextIndex >= totalQuestions) {
-      final playersSnap = await gameRef.collection('players').get();
-      final playerRefs = playersSnap.docs.map((doc) => doc.reference).toList();
-      await _db.runTransaction((t) async {
-        final gameSnap = await t.get(gameRef);
-        if (!gameSnap.exists) return;
-        final gameData = gameSnap.data()!;
-        if (gameData['status'] == 'finished') return;
-
-        final playerSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
-        for (final ref in playerRefs) {
-          playerSnaps.add(await t.get(ref));
-        }
-        final existingPlayers = playerSnaps
-            .where((snap) => snap.exists)
-            .toList()
-          ..sort((a, b) {
-            final scoreA = (a.data()?['score'] as num?)?.toInt() ?? 0;
-            final scoreB = (b.data()?['score'] as num?)?.toInt() ?? 0;
-            return scoreB.compareTo(scoreA);
-          });
-
-        final List<String> names = [];
-        final List<String> uids = [];
-        final Map<String, int> rankings = {};
-        final Map<String, int> scores = {};
-        for (int i = 0; i < existingPlayers.length; i++) {
-          final snap = existingPlayers[i];
-          final data = snap.data()!;
-          final String playerUid = data['userId']?.toString() ?? 'NO_ID';
-          names.add((data['name'] ?? snap.id).toString());
-          uids.add(playerUid);
-          rankings[playerUid] = i + 1;
-          scores[playerUid] = (data['score'] as num?)?.toInt() ?? 0;
-        }
-
-        t.update(gameRef, {
-          'status': 'finished',
-          'nextQuestionAt': null,
-          'players_names': names,
-          'players_ids': uids,
-          'rankings': rankings,
-          'scores': scores,
-          'totalQuestions': (gameData['questionOrder'] as List?)?.length ?? 0,
-        });
-      });
+      await finishGame(gameId);
     } else {
       await gameRef.update({
         'currentQuestionIndex': nextIndex,
@@ -478,6 +499,18 @@ class FirestoreService {
   Future<void> addTieBreaker(String gameId, List<dynamic> currentOrder) async {
     List<int> allIndices = List.generate(localQuestions.length, (i) => i);
     allIndices.removeWhere((idx) => currentOrder.contains(idx));
+
+    // En mode punts l'ordre pot contenir totes les preguntes; en aquest cas
+    // reutilitzem una pregunta a l'atzar (evitant l'última) per desempatar.
+    if (allIndices.isEmpty) {
+      allIndices = List.generate(localQuestions.length, (i) => i);
+      if (currentOrder.isNotEmpty) {
+        final last = currentOrder.last;
+        if (last is num) {
+          allIndices.remove(last.toInt());
+        }
+      }
+    }
 
     if (allIndices.isNotEmpty) {
       allIndices.shuffle();

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/firestore_service.dart';
 import 'lobby_screen.dart';
+import '../utils/responsive_helper.dart';
 import '../utils/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -119,11 +120,16 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool compact = ResponsiveHelper(context).isCompact;
     return Scaffold(
       backgroundColor: const Color(0xFF0F1219),
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: Image.asset('assets/logo.png', height: 40, fit: BoxFit.contain),
+        title: Image.asset(
+          'assets/logo.png',
+          height: compact ? 34 : 40,
+          fit: BoxFit.contain,
+        ),
         centerTitle: true,
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -134,41 +140,35 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
           ? null
           : Container(
               padding: EdgeInsets.only(
-                left: 30,
-                right: 30,
-                bottom: MediaQuery.of(context).padding.bottom + 20,
-                top: 10,
+                left: compact ? 16 : 30,
+                right: compact ? 16 : 30,
+                bottom: MediaQuery.of(context).padding.bottom + (compact ? 12 : 20),
+                top: compact ? 6 : 10,
               ),
               color: const Color(0xFF0F1219),
-              child: Container(
+              child: SizedBox(
                 width: double.infinity,
-                height: 60,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.orange.shade900.withValues(alpha: 0.4),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
+                height: compact ? 50 : 60,
                 child: ElevatedButton(
                   onPressed: _joinGame,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.orange.shade700,
                     foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(compact ? 18 : 20),
                     ),
                     elevation: 0,
                   ),
-                  child: Text(
-                    Translations.getText('btn_enter_room', _currentLang),
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.5,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      Translations.getText('btn_enter_room', _currentLang),
+                      style: TextStyle(
+                        fontSize: compact ? 15 : 18,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: compact ? 1.0 : 1.5,
+                      ),
                     ),
                   ),
                 ),
@@ -186,7 +186,9 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
             opacity: 0.05,
           ),
         ),
-        child: _isLoading ? _buildLoadingView() : _buildJoinView(),
+        child: _isLoading
+            ? _buildLoadingView()
+            : _buildJoinView(compact),
       ),
     );
   }
@@ -211,22 +213,22 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
     );
   }
 
-  Widget _buildJoinView() {
+  Widget _buildJoinView(bool compact) {
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 30),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 30),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 40),
+              SizedBox(height: compact ? 24 : 40),
               Text(
                 Translations.getText('join_title', _currentLang),
                 style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w900,
-                  fontSize: 28,
+                  fontSize: compact ? 24 : 28,
                 ),
               ),
               const SizedBox(height: 8),
@@ -234,27 +236,27 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                 Translations.getText('join_subtitle', _currentLang),
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 12,
+                  fontSize: compact ? 11 : 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1,
                 ),
               ),
-              const SizedBox(height: 40),
+              SizedBox(height: compact ? 24 : 40),
               Text(
                 Translations.getText('join_label_code', _currentLang),
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.4),
-                  fontSize: 12,
+                  fontSize: compact ? 11 : 12,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 2,
                 ),
               ),
               const SizedBox(height: 12),
               Container(
-                height: 100,
+                height: compact ? 80 : 100,
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(compact ? 20 : 24),
                   border: Border.all(color: Colors.white10),
                 ),
                 child: Stack(
@@ -265,11 +267,11 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                         maxLength: 6,
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Colors.cyanAccent,
-                          fontSize: 42,
+                          fontSize: compact ? 34 : 42,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 8,
+                          letterSpacing: compact ? 6 : 8,
                         ),
                         onChanged: (val) => setState(() {}),
                         decoration: InputDecoration(
@@ -286,23 +288,21 @@ class _JoinGameScreenState extends State<JoinGameScreen> {
                       ),
                     ),
                     Positioned(
-                      right: 20,
-                      bottom: 12,
+                      right: compact ? 14 : 20,
+                      bottom: compact ? 8 : 12,
                       child: Text(
                         "${_codeController.text.length}/6",
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.3),
                           fontWeight: FontWeight.bold,
-                          fontSize: 12,
+                          fontSize: compact ? 11 : 12,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(
-                height: 20,
-              ), // Espacio inferior para evitar que el contenido choque con el footer
+              SizedBox(height: compact ? 12 : 20),
             ],
           ),
         ),

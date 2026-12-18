@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import '../utils/responsive_helper.dart';
 import '../utils/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -29,6 +30,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _loadLanguage() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _currentLang = prefs.getString('language') ?? 'en';
     });
@@ -36,13 +38,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool compact = ResponsiveHelper(context).isCompact;
     return Scaffold(
       backgroundColor: const Color(0xFF0F1219),
       // Fem que el cos de la pantalla passi per sota de la barra superior
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         // Logo de Zenba al mig
-        title: Image.asset('assets/logo.png', height: 40, fit: BoxFit.contain),
+        title: Image.asset(
+          'assets/logo.png',
+          height: compact ? 34 : 40,
+          fit: BoxFit.contain,
+        ),
         centerTitle: true,
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -67,9 +74,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             children: [
               // Títol de la pantalla mogut a sota de la top bar
               Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 30,
-                  vertical: 20,
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 16 : 30,
+                  vertical: compact ? 12 : 20,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -79,17 +86,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w900,
-                        fontSize: 28,
+                        fontSize: compact ? 24 : 28,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
                       Translations.getText('hist_subtitle', _currentLang),
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.5),
-                        fontSize: 12,
+                        fontSize: compact ? 11 : 12,
                         fontWeight: FontWeight.bold,
-                        letterSpacing: 1,
+                        letterSpacing: compact ? 0.5 : 1,
                       ),
                     ),
                   ],
@@ -128,13 +135,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     final docs = snapshot.data?.docs ?? [];
 
                     if (docs.isEmpty) {
-                      return _buildEmptyState();
+                      return _buildEmptyState(compact);
                     }
 
                     return ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? 12 : 20,
+                        vertical: compact ? 6 : 10,
                       ),
                       itemCount: docs.length,
                       itemBuilder: (context, index) {
@@ -170,7 +177,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           totalPlayers,
                           totalQuestions,
                           userScore,
-                          () => _showGameDetails(gameData),
+                          compact,
+                          () => _showGameDetails(gameData, compact),
                         );
                       },
                     );
@@ -184,7 +192,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  void _showGameDetails(Map<String, dynamic> gameData) {
+  void _showGameDetails(Map<String, dynamic> gameData, bool compact) {
     Map<String, dynamic> rankings = Map<String, dynamic>.from(
       (gameData['rankings'] as Map?) ?? const {},
     );
@@ -219,6 +227,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF16213E),
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: compact ? 20 : 40,
+          vertical: 24,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.2)),
@@ -228,55 +240,63 @@ class _HistoryScreenState extends State<HistoryScreen> {
           textAlign: TextAlign.center,
           style: TextStyle(
             color: Colors.cyanAccent,
-            fontSize: 16,
+            fontSize: compact ? 14 : 16,
             fontWeight: FontWeight.bold,
             letterSpacing: 1,
           ),
         ),
         content: SizedBox(
           width: double.maxFinite,
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: participants.length,
-            itemBuilder: (context, i) {
-              var p = participants[i];
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.black26,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      "#${p['rank']}",
-                      style: const TextStyle(
-                        color: Colors.cyanAccent,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 15),
-                    Expanded(
-                      child: Text(
-                        p['name'],
-                        style: const TextStyle(
-                          color: Colors.white,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.55,
+            ),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: participants.length,
+              itemBuilder: (context, i) {
+                var p = participants[i];
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: EdgeInsets.all(compact ? 8 : 12),
+                  decoration: BoxDecoration(
+                    color: Colors.black26,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        "#${p['rank']}",
+                        style: TextStyle(
+                          color: Colors.cyanAccent,
                           fontWeight: FontWeight.bold,
+                          fontSize: compact ? 13 : 14,
                         ),
                       ),
-                    ),
-                    Text(
-                      "${p['score']} pts",
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.7),
-                        fontSize: 12,
+                      SizedBox(width: compact ? 10 : 15),
+                      Expanded(
+                        child: Text(
+                          p['name'],
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: compact ? 13 : 14,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              );
-            },
+                      Text(
+                        "${p['score']} pts",
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.7),
+                          fontSize: compact ? 11 : 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
         actions: [
@@ -304,31 +324,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
     int totalPlayers,
     int totalQuestions,
     int score,
+    bool compact,
     VoidCallback onTap,
   ) {
     return GestureDetector(
       // Envoltem el Container amb GestureDetector
       onTap: onTap,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
+        margin: EdgeInsets.only(bottom: compact ? 8 : 12),
         decoration: BoxDecoration(
           color: const Color(0xFF16213E).withValues(alpha: 0.8),
           borderRadius: BorderRadius.circular(15),
           border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
         ),
         child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 12,
+          dense: compact,
+          visualDensity: compact ? VisualDensity.compact : null,
+          horizontalTitleGap: compact ? 10 : 16,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 20,
+            vertical: compact ? 6 : 12,
           ),
           leading: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Text(
                 date,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.cyanAccent,
-                  fontSize: 10,
+                  fontSize: compact ? 9 : 10,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -336,7 +360,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 time,
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 12,
+                  fontSize: compact ? 11 : 12,
                 ),
               ),
             ],
@@ -346,6 +370,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             style: TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w900,
+              fontSize: compact ? 14 : 16,
               letterSpacing: 1,
             ),
           ),
@@ -360,7 +385,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       .replaceAll('{totalQuestions}', '$totalQuestions'),
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: 12,
+                    fontSize: compact ? 10 : 12,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -378,10 +403,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'hist_points',
                       _currentLang,
                     ).replaceAll('{score}', '$score'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Colors.cyanAccent,
                       fontWeight: FontWeight.bold,
-                      fontSize: 11,
+                      fontSize: compact ? 10 : 11,
                     ),
                   ),
                 ),
@@ -389,7 +414,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
           trailing: Container(
-            padding: const EdgeInsets.all(8),
+            padding: EdgeInsets.all(compact ? 5 : 8),
             decoration: BoxDecoration(
               color: Colors.black26,
               borderRadius: BorderRadius.circular(10),
@@ -402,15 +427,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   Translations.getText('hist_pos', _currentLang),
                   style: TextStyle(
                     color: Colors.cyanAccent,
-                    fontSize: 8,
+                    fontSize: compact ? 7 : 8,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 Text(
                   "#$pos",
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Colors.white,
-                    fontSize: 18,
+                    fontSize: compact ? 16 : 18,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -422,18 +447,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState(bool compact) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.history, size: 64, color: Colors.white.withValues(alpha: 0.1)),
+          Icon(
+            Icons.history,
+            size: compact ? 52 : 64,
+            color: Colors.white.withValues(alpha: 0.1),
+          ),
           const SizedBox(height: 16),
           Text(
             Translations.getText('hist_empty', _currentLang),
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.3),
-              fontSize: 16,
+              fontSize: compact ? 14 : 16,
             ),
           ),
         ],

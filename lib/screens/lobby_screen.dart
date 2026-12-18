@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/firestore_service.dart';
 import 'game_screen.dart';
 import '../utils/host_exit_dialog.dart';
+import '../utils/responsive_helper.dart';
 import '../utils/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -219,6 +220,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool compact = ResponsiveHelper(context).isCompact;
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
@@ -227,7 +229,11 @@ class _LobbyScreenState extends State<LobbyScreen> {
       child: Scaffold(
         backgroundColor: const Color(0xFF0F1219),
         appBar: AppBar(
-          title: Image.asset('assets/logo.png', height: 40, fit: BoxFit.contain),
+          title: Image.asset(
+            'assets/logo.png',
+            height: compact ? 34 : 40,
+            fit: BoxFit.contain,
+          ),
           backgroundColor: const Color(0xFF16213E),
           foregroundColor: Colors.cyanAccent,
           elevation: 0,
@@ -243,7 +249,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
             }
             final data = snapshot.data!.data() as Map<String, dynamic>;
             final isHost = (data['creator'] ?? '') == widget.userName;
-            return _buildFooter(isHost);
+            return _buildFooter(isHost, compact);
           },
         ),
         body: Container(
@@ -271,6 +277,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
               if (!gameSnapshot.data!.exists) {
                 return _buildDisconnectedView(
                   Translations.getText('error_room_not_exists', _currentLang),
+                  compact,
                 );
               }
 
@@ -288,16 +295,22 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
                   return Column(
                     children: [
-                      _buildHeader(gameData['gameCode']),
+                      _buildHeader(gameData['gameCode'], compact),
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 20),
-                        child: Text(
-                          '${Translations.getText('lobby_players_count', _currentLang)} $playerCount/30',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 2,
-                            color: Colors.cyanAccent,
+                        padding: EdgeInsets.symmetric(
+                          vertical: compact ? 12 : 20,
+                          horizontal: compact ? 12 : 0,
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '${Translations.getText('lobby_players_count', _currentLang)} $playerCount/30',
+                            style: TextStyle(
+                              fontSize: compact ? 12 : 14,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: compact ? 1.4 : 2,
+                              color: Colors.cyanAccent,
+                            ),
                           ),
                         ),
                       ),
@@ -319,6 +332,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
                                   'error_host_closed',
                                   _currentLang,
                                 ),
+                                compact,
                               );
                             }
 
@@ -414,36 +428,42 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
-  Widget _buildHeader(String? code) {
+  Widget _buildHeader(String? code, bool compact) {
     return Container(
       width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Color(0xFF16213E),
+      decoration: BoxDecoration(
+        color: const Color(0xFF16213E),
         borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(40),
-          bottomRight: Radius.circular(40),
+          bottomLeft: Radius.circular(compact ? 28 : 40),
+          bottomRight: Radius.circular(compact ? 28 : 40),
         ),
       ),
-      padding: const EdgeInsets.only(bottom: 40, top: 20),
+      padding: EdgeInsets.only(bottom: compact ? 24 : 40, top: compact ? 12 : 20),
       child: Column(
         children: [
           Text(
             Translations.getText('lobby_access_code', _currentLang),
             style: TextStyle(
               color: Colors.cyanAccent,
-              fontSize: 12,
+              fontSize: compact ? 11 : 12,
               fontWeight: FontWeight.w300,
-              letterSpacing: 4,
+              letterSpacing: compact ? 3 : 4,
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            code ?? "---",
-            style: const TextStyle(
-              fontSize: 60,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-              letterSpacing: 10,
+          SizedBox(height: compact ? 8 : 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                code ?? "---",
+                style: TextStyle(
+                  fontSize: compact ? 48 : 60,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  letterSpacing: compact ? 8 : 10,
+                ),
+              ),
             ),
           ),
         ],
@@ -451,13 +471,13 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
-  Widget _buildFooter(bool isHost) {
+  Widget _buildFooter(bool isHost, bool compact) {
     return Container(
       padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 20,
-        bottom: MediaQuery.of(context).padding.bottom + 20,
+        left: compact ? 16 : 24,
+        right: compact ? 16 : 24,
+        top: compact ? 12 : 20,
+        bottom: MediaQuery.of(context).padding.bottom + (compact ? 12 : 20),
       ),
       decoration: const BoxDecoration(
         color: Color(0xFF16213E),
@@ -467,35 +487,29 @@ class _LobbyScreenState extends State<LobbyScreen> {
         ),
       ),
       child: isHost
-          ? Container(
+          ? SizedBox(
               width: double.infinity,
-              height: 60,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.orange.shade900.withValues(alpha: 0.4),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
+              height: compact ? 50 : 60,
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.orange.shade700,
                   foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(compact ? 18 : 20),
                   ),
                   elevation: 0,
                 ),
                 onPressed: () => _fs.startGame(widget.gameId),
-                child: Text(
-                  Translations.getText('btn_start_game', _currentLang),
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.5,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    Translations.getText('btn_start_game', _currentLang),
+                    style: TextStyle(
+                      fontSize: compact ? 15 : 18,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: compact ? 1.0 : 1.5,
+                    ),
                   ),
                 ),
               ),
@@ -503,21 +517,26 @@ class _LobbyScreenState extends State<LobbyScreen> {
           : Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
+                SizedBox(
+                  width: compact ? 18 : 20,
+                  height: compact ? 18 : 20,
+                  child: const CircularProgressIndicator(
                     strokeWidth: 2,
                     color: Colors.cyanAccent,
                   ),
                 ),
-                const SizedBox(width: 15),
-                Text(
-                  Translations.getText('waiting_host', _currentLang),
-                  style: TextStyle(
-                    fontStyle: FontStyle.italic,
-                    color: Colors.white.withValues(alpha: 0.6),
-                    fontSize: 16,
+                SizedBox(width: compact ? 10 : 15),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      Translations.getText('waiting_host', _currentLang),
+                      style: TextStyle(
+                        fontStyle: FontStyle.italic,
+                        color: Colors.white.withValues(alpha: 0.6),
+                        fontSize: compact ? 13 : 16,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -525,29 +544,29 @@ class _LobbyScreenState extends State<LobbyScreen> {
     );
   }
 
-  Widget _buildDisconnectedView(String msg) {
+  Widget _buildDisconnectedView(String msg, bool compact) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32.0),
+        padding: EdgeInsets.all(compact ? 20 : 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
+            Icon(
               Icons.sentiment_very_dissatisfied,
-              size: 80,
+              size: compact ? 56 : 80,
               color: Colors.redAccent,
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: compact ? 12 : 16),
             Text(
               msg,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 18,
+              style: TextStyle(
+                fontSize: compact ? 16 : 18,
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
               ),
             ),
-            const SizedBox(height: 24),
+            SizedBox(height: compact ? 16 : 24),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF0F3460),

@@ -12,6 +12,7 @@ import 'screens/lobby_screen.dart';
 import 'screens/game_screen.dart';
 import 'services/firestore_service.dart';
 import 'utils/host_exit_dialog.dart';
+import 'utils/responsive_helper.dart';
 import 'utils/translations.dart';
 
 void main() async {
@@ -51,6 +52,7 @@ class MainMenuScreen extends StatefulWidget {
 
 class _MainMenuScreenState extends State<MainMenuScreen> {
   final TextEditingController _nameController = TextEditingController();
+  final FocusNode _nameFocusNode = FocusNode();
   bool _isCheckingSession = true;
   String _currentLang = 'en'; // Idioma per defecte
 
@@ -58,6 +60,13 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   void initState() {
     super.initState();
     _initSettings();
+  }
+
+  @override
+  void dispose() {
+    _nameFocusNode.dispose();
+    _nameController.dispose();
+    super.dispose();
   }
 
   Future<void> _initSettings() async {
@@ -136,28 +145,34 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1E2433),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
           Translations.getText('lang_title', _currentLang),
           textAlign: TextAlign.center,
           style: const TextStyle(
             color: Color.fromARGB(255, 255, 255, 255),
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildLangOption('English', 'en'),
-            _buildLangOption('Español', 'es'),
-            _buildLangOption('Français', 'fr'),
-            _buildLangOption('Deutsch', 'de'),
-            _buildLangOption('Italiano', 'it'),
-            _buildLangOption('Português', 'pt'),
-            _buildLangOption('Català', 'ca'),
-            _buildLangOption('中文', 'zh'),
-          ],
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildLangOption('English', 'en'),
+                _buildLangOption('Español', 'es'),
+                _buildLangOption('Français', 'fr'),
+                _buildLangOption('Deutsch', 'de'),
+                _buildLangOption('Italiano', 'it'),
+                _buildLangOption('Português', 'pt'),
+                _buildLangOption('Català', 'ca'),
+                _buildLangOption('中文', 'zh'),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -166,6 +181,9 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   Widget _buildLangOption(String label, String code) {
     bool isSelected = _currentLang == code;
     return ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       title: Text(
         label,
         style: TextStyle(color: isSelected ? Colors.cyanAccent : Colors.white),
@@ -337,105 +355,162 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           ),
         ),
         child: SafeArea(
-          child: Column(
-            children: [
-              // --- BOTÓ D'IDIOMA (TOP RIGHT) ---
-              Align(
-                alignment: Alignment.topRight,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 20, top: 10),
-                  child: IconButton(
-                    icon: const Icon(
-                      Icons.language_rounded,
-                      color: Color.fromARGB(255, 141, 141, 141),
-                      size: 28,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final rh = ResponsiveHelper(context, constraints: constraints);
+              final bool compact = rh.isCompact;
+              final double horizontal = compact ? 24 : 40;
+              final double logoHeight = compact ? 84 : 120;
+              final double inputHeight = compact ? 54 : 60;
+              final double buttonHeight = compact ? 52 : 60;
+              final double smallButtonSize = compact ? 48 : 56;
+
+              return Column(
+                children: [
+                  // --- BOTÓ D'IDIOMA (TOP RIGHT) ---
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        right: compact ? 14 : 20,
+                        top: compact ? 2 : 10,
+                      ),
+                      child: IconButton(
+                        icon: Icon(
+                          Icons.language_rounded,
+                          color: const Color.fromARGB(255, 141, 141, 141),
+                          size: compact ? 24 : 28,
+                        ),
+                        onPressed: _showLanguageSelector,
+                      ),
                     ),
-                    onPressed: _showLanguageSelector,
                   ),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 40),
-                  child: Column(
-                    children: [
-                      const Spacer(flex: 1),
-                      Image.asset('assets/logo.png', height: 120),
-                      const SizedBox(height: 50),
-                      _buildNameInput(),
-                      const SizedBox(height: 40),
-                      _buildMainButton(
-                        text: Translations.getText('btn_create', _currentLang),
-                        icon: Icons.add_rounded,
-                        color: Colors.orange.shade700,
-                        onPressed: () => _navigateTo(
-                          context,
-                          (name) => CreateGameScreen(userName: name),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildMainButton(
-                        text: Translations.getText('btn_join', _currentLang),
-                        icon: Icons.qr_code_scanner_rounded,
-                        color: Colors.white.withValues(alpha: 0.05),
-                        isOutlined: true,
-                        onPressed: () => _navigateTo(
-                          context,
-                          (name) => JoinGameScreen(userName: name),
-                        ),
-                      ),
-                      const SizedBox(height: 30),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _buildSmallButton(
-                            icon: Icons.history_rounded,
-                            label: Translations.getText(
-                              'label_history',
-                              _currentLang,
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        return SingleChildScrollView(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: horizontal,
+                            vertical: compact ? 4 : 8,
+                          ),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: box.maxHeight,
                             ),
-                            onPressed: () => _navigateTo(
-                              context,
-                              (name) => HistoryScreen(
-                                userName: name,
-                                userId:
-                                    FirebaseAuth.instance.currentUser?.uid ??
-                                    "",
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Image.asset(
+                                    'assets/logo.png',
+                                    height: logoHeight,
+                                  ),
+                                  SizedBox(height: compact ? 18 : 50),
+                                  _buildNameInput(
+                                    height: inputHeight,
+                                    compact: compact,
+                                  ),
+                                  SizedBox(height: compact ? 16 : 40),
+                                  _buildMainButton(
+                                    text: Translations.getText(
+                                      'btn_create',
+                                      _currentLang,
+                                    ),
+                                    icon: Icons.add_rounded,
+                                    color: Colors.orange.shade700,
+                                    height: buttonHeight,
+                                    compact: compact,
+                                    onPressed: () => _navigateTo(
+                                      context,
+                                      (name) =>
+                                          CreateGameScreen(userName: name),
+                                    ),
+                                  ),
+                                  SizedBox(height: compact ? 10 : 16),
+                                  _buildMainButton(
+                                    text: Translations.getText(
+                                      'btn_join',
+                                      _currentLang,
+                                    ),
+                                    icon: Icons.qr_code_scanner_rounded,
+                                    color: Colors.white.withValues(alpha: 0.05),
+                                    isOutlined: true,
+                                    height: buttonHeight,
+                                    compact: compact,
+                                    onPressed: () => _navigateTo(
+                                      context,
+                                      (name) =>
+                                          JoinGameScreen(userName: name),
+                                    ),
+                                  ),
+                                  SizedBox(height: compact ? 14 : 30),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      _buildSmallButton(
+                                        icon: Icons.history_rounded,
+                                        label: Translations.getText(
+                                          'label_history',
+                                          _currentLang,
+                                        ),
+                                        size: smallButtonSize,
+                                        compact: compact,
+                                        onPressed: () => _navigateTo(
+                                          context,
+                                          (name) => HistoryScreen(
+                                            userName: name,
+                                            userId: FirebaseAuth
+                                                    .instance
+                                                    .currentUser
+                                                    ?.uid ??
+                                                "",
+                                          ),
+                                        ),
+                                      ),
+                                      SizedBox(width: compact ? 28 : 40),
+                                      _buildSmallButton(
+                                        icon: Icons.power_settings_new_rounded,
+                                        label: Translations.getText(
+                                          'label_exit',
+                                          _currentLang,
+                                        ),
+                                        size: smallButtonSize,
+                                        compact: compact,
+                                        color: Colors.redAccent.withValues(
+                                          alpha: 0.2,
+                                        ),
+                                        iconColor: Colors.redAccent,
+                                        onPressed: () => exit(0),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                          const SizedBox(width: 40),
-                          _buildSmallButton(
-                            icon: Icons.power_settings_new_rounded,
-                            label: Translations.getText(
-                              'label_exit',
-                              _currentLang,
-                            ),
-                            color: Colors.redAccent.withValues(alpha: 0.2),
-                            iconColor: Colors.redAccent,
-                            onPressed: () => exit(0),
-                          ),
-                        ],
-                      ),
-                      const Spacer(flex: 3),
-                    ],
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ),
-              _buildFooter(),
-            ],
+                  _buildFooter(compact: compact),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
-  Widget _buildNameInput() {
+  Widget _buildNameInput({
+    required double height,
+    required bool compact,
+  }) {
     return Container(
-      height: 60,
+      height: height,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(compact ? 18 : 20),
         border: Border.all(color: Colors.white10),
       ),
       child: Stack(
@@ -443,28 +518,32 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         children: [
           TextField(
             controller: _nameController,
+            focusNode: _nameFocusNode,
             textAlign: TextAlign.center,
             maxLength: 15,
-            style: const TextStyle(
+            style: TextStyle(
               color: Colors.white,
-              fontSize: 18,
+              fontSize: compact ? 16 : 18,
               fontWeight: FontWeight.bold,
             ),
+            onTapOutside: (_) => _nameFocusNode.unfocus(),
             onChanged: (value) => _saveName(value),
             decoration: InputDecoration(
               counterText: "",
               hintText: Translations.getText('hint_name', _currentLang),
               hintStyle: TextStyle(
                 color: Colors.white.withValues(alpha: 0.2),
-                fontSize: 14,
-                letterSpacing: 2,
+                fontSize: compact ? 12 : 14,
+                letterSpacing: compact ? 1.2 : 2,
               ),
               border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 50),
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: compact ? 40 : 50,
+              ),
             ),
           ),
           Positioned(
-            right: 15,
+            right: compact ? 12 : 15,
             child: Icon(
               Icons.edit_rounded,
               color: Colors.white.withValues(alpha: 0.3),
@@ -481,20 +560,23 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     required IconData icon,
     required Color color,
     required VoidCallback onPressed,
+    required double height,
+    required bool compact,
     bool isOutlined = false,
   }) {
     return SizedBox(
       width: double.infinity,
-      height: 60,
+      height: height,
       child: ElevatedButton.icon(
         onPressed: onPressed,
-        icon: Icon(icon, size: 24),
+        icon: Icon(icon, size: compact ? 20 : 24),
         label: Text(
           text,
-          style: const TextStyle(
-            fontSize: 16,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: compact ? 14 : 16,
             fontWeight: FontWeight.w900,
-            letterSpacing: 1.5,
+            letterSpacing: compact ? 1.0 : 1.5,
           ),
         ),
         style: ElevatedButton.styleFrom(
@@ -502,8 +584,9 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           foregroundColor: Colors.white,
           elevation: isOutlined ? 0 : 8,
           shadowColor: color.withValues(alpha: 0.5),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(compact ? 18 : 20),
             side: isOutlined
                 ? const BorderSide(color: Colors.white10)
                 : BorderSide.none,
@@ -517,6 +600,8 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     required IconData icon,
     required String label,
     required VoidCallback onPressed,
+    required double size,
+    required bool compact,
     Color? color,
     Color? iconColor,
   }) {
@@ -526,19 +611,23 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
           onPressed: onPressed,
           style: IconButton.styleFrom(
             backgroundColor: color ?? Colors.white.withValues(alpha: 0.05),
-            fixedSize: const Size(56, 56),
+            fixedSize: Size(size, size),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(compact ? 16 : 18),
             ),
           ),
-          icon: Icon(icon, color: iconColor ?? Colors.cyanAccent),
+          icon: Icon(
+            icon,
+            color: iconColor ?? Colors.cyanAccent,
+            size: compact ? 20 : 24,
+          ),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: compact ? 4 : 8),
         Text(
           label.toUpperCase(),
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.4),
-            fontSize: 10,
+            fontSize: compact ? 9 : 10,
             fontWeight: FontWeight.bold,
             letterSpacing: 1,
           ),
@@ -547,19 +636,19 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     );
   }
 
-  Widget _buildFooter() {
+  Widget _buildFooter({required bool compact}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: EdgeInsets.only(bottom: compact ? 8 : 20),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Image.asset('assets/logo.png', height: 18),
-          const SizedBox(width: 8),
+          Image.asset('assets/logo.png', height: compact ? 14 : 18),
+          SizedBox(width: compact ? 6 : 8),
           Text(
             "© 2025 RUMBA STUDIOS. ALL RIGHTS RESERVED.",
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.3),
-              fontSize: 9,
+              fontSize: compact ? 8 : 9,
               letterSpacing: 0.5,
               fontWeight: FontWeight.bold,
             ),
@@ -589,6 +678,8 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         );
         return;
       }
+      _nameFocusNode.unfocus();
+      FocusScope.of(context).unfocus();
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => screenBuilder(nombre)),

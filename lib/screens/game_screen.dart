@@ -1,69 +1,15 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/firestore_service.dart';
 import '../questions_data.dart';
 import '../utils/host_exit_dialog.dart';
+import '../utils/questions_translations.dart';
+import '../utils/responsive_helper.dart';
 import '../utils/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-// Clase helper para responsive design
-class ResponsiveHelper {
-  late final double width;
-  late final double height;
-
-  ResponsiveHelper(BuildContext context, {BoxConstraints? constraints}) {
-    final media = MediaQuery.of(context);
-    final bool hasValidConstraints =
-        constraints != null &&
-        constraints.hasBoundedWidth &&
-        constraints.hasBoundedHeight &&
-        constraints.maxWidth.isFinite &&
-        constraints.maxHeight.isFinite;
-    final Size size = hasValidConstraints ? constraints.biggest : media.size;
-    width = size.width;
-    height = size.height;
-  }
-
-  // Breakpoints
-  bool get isCompact => width < 360 || height < 600;
-  bool get isTablet => width >= 600;
-
-  // Escala limitada per evitar que els elements creixin o s'encongeixin massa
-  double get widthScale => (width / 375).clamp(0.85, 1.15).toDouble();
-  double get heightScale => (height / 812).clamp(0.82, 1.15).toDouble();
-
-  double scale(double size) => size * widthScale;
-
-  double verticalScale(double size) => size * heightScale;
-
-  // Espaiat adaptat a l'espai disponible
-  double spacing(double base) => verticalScale(base);
-
-  // Tamaños de fuente responsivos amb límits
-  double fontSize(double base) {
-    return (base * widthScale).clamp(base * 0.85, base * 1.15).toDouble();
-  }
-
-  // Padding responsiu (horitzontal per amplada, vertical per alçada)
-  EdgeInsets padding({
-    double? all,
-    double? horizontal,
-    double? vertical,
-    double? left,
-    double? right,
-    double? top,
-    double? bottom,
-  }) {
-    return EdgeInsets.only(
-      left: scale(left ?? horizontal ?? all ?? 0),
-      right: scale(right ?? horizontal ?? all ?? 0),
-      top: verticalScale(top ?? vertical ?? all ?? 0),
-      bottom: verticalScale(bottom ?? vertical ?? all ?? 0),
-    );
-  }
-}
 
 class GameScreen extends StatefulWidget {
   final String gameId;
@@ -106,7 +52,10 @@ class _GameScreenState extends State<GameScreen> {
   double _selectedValue = 0.0;
   List<double> _currentWheelValues = [];
   FixedExtentScrollController? _scrollController;
+  int _selectedWheelIndex = 10;
   int _lastInitializedIndex = -2;
+  int _lastInitializedQuestionDataIndex = -1;
+  int _wheelRequestId = 0;
 
   // Variables para comodines
   bool _wildcard5050Active = false;
@@ -115,6 +64,7 @@ class _GameScreenState extends State<GameScreen> {
   bool _wildcardSecondChanceActive = false;
   bool _wildcardSkipActive = false;
   int? _skippedQuestionIndex;
+  int? _skippedForQuestionIndex;
 
   @override
   void initState() {
@@ -522,14 +472,30 @@ class _GameScreenState extends State<GameScreen> {
     );
 
     if (selectedCategory != null) {
-      List<int> categoryQuestions = [];
-      for (int i = 0; i < localQuestions.length; i++) {
-        if (localQuestions[i].category == selectedCategory) {
-          categoryQuestions.add(i);
-        }
+      final int currentQuestionIdx =
+          currentIndex >= 0 && currentIndex < currentOrder.length
+          ? (currentOrder[currentIndex] as num).toInt()
+          : -1;
+      final Set<int> askedIndices = {};
+      for (int i = 0; i <= currentIndex && i < currentOrder.length; i++) {
+        final v = currentOrder[i];
+        if (v is num) askedIndices.add(v.toInt());
       }
 
-      categoryQuestions.removeWhere((idx) => currentOrder.contains(idx));
+      List<int> outsideOrder = [];
+      List<int> insideUnused = [];
+      for (int i = 0; i < localQuestions.length; i++) {
+        if (localQuestions[i].category != selectedCategory) continue;
+        if (i == currentQuestionIdx) continue;
+        if (!currentOrder.contains(i)) {
+          outsideOrder.add(i);
+        } else if (!askedIndices.contains(i)) {
+          insideUnused.add(i);
+        }
+      }
+      List<int> categoryQuestions = outsideOrder.isNotEmpty
+          ? outsideOrder
+          : insideUnused;
 
       if (categoryQuestions.isEmpty) {
         if (mounted) {
@@ -561,7 +527,9 @@ class _GameScreenState extends State<GameScreen> {
       if (mounted) {
         setState(() {
           _skippedQuestionIndex = newQuestionIndex;
+          _skippedForQuestionIndex = currentIndex;
           _lastInitializedIndex = -2;
+          _lastInitializedQuestionDataIndex = -1;
           _wildcard5050Active = false;
           _fourOptions = [];
           _selectedOption = null;
@@ -599,7 +567,7 @@ class _GameScreenState extends State<GameScreen> {
         _showResultPopup(
           userValue,
           currentQuestion.correctValue.toDouble(),
-          currentQuestion.units,
+          localizedQuestionUnit(currentQuestion.units, _currentLang),
           pointsWon,
         );
       }
@@ -642,11 +610,16 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  void _generateRandomWheel(Question q, int qIndex) {
-    if (_lastInitializedIndex == qIndex) return;
+  void _generateRandomWheel(Question q, int qIndex, int questionDataIndex) {
+    if (_lastInitializedIndex == qIndex &&
+        _lastInitializedQuestionDataIndex == questionDataIndex) {
+      return;
+    }
+
+    final int requestId = ++_wheelRequestId;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || requestId != _wheelRequestId) return;
 
       if (_lastInitializedIndex != -2) {
         setState(() {
@@ -656,6 +629,7 @@ class _GameScreenState extends State<GameScreen> {
           _wildcardSecondChanceActive = false;
           _wildcardSkipActive = false;
           _skippedQuestionIndex = null;
+          _skippedForQuestionIndex = null;
         });
       }
 
@@ -690,8 +664,10 @@ class _GameScreenState extends State<GameScreen> {
 
       setState(() {
         _lastInitializedIndex = qIndex;
+        _lastInitializedQuestionDataIndex = questionDataIndex;
         _submittedIndex = null;
         _currentWheelValues = newValues;
+        _selectedWheelIndex = initialScrollIndex;
         _selectedValue = newValues[initialScrollIndex];
 
         _scrollController?.dispose();
@@ -944,141 +920,124 @@ class _GameScreenState extends State<GameScreen> {
     ResponsiveHelper rh, {
     required bool compact,
   }) {
-    bool can5050 =
+    final bool can5050 =
         !(playerData['wildcard5050Used'] ?? false) && !_wildcard5050Active;
-    bool canSecondChance =
+    final bool canSecondChance =
         !(playerData['wildcardSecondChanceUsed'] ?? false) &&
         !_wildcardSecondChanceActive;
-    bool canSkip =
+    final bool canSkip =
         !(playerData['wildcardSkipUsed'] ?? false) && !_wildcardSkipActive;
+    final double size = compact ? 44 : 48;
+    final double gap = compact ? 12 : 16;
 
-    final double gap = rh.spacing(compact ? 6 : 12);
-    final double buttonMinHeight = compact ? 44 : 46;
-    final EdgeInsets buttonPadding = compact
-        ? const EdgeInsets.symmetric(vertical: 8, horizontal: 8)
-        : rh.padding(vertical: 12);
-    final double iconSize = rh.scale(compact ? 16 : 18);
-    final double labelSize = rh.fontSize(compact ? 11 : 12);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _buildWildcardButton(
+          icon: Icons.check_box_outline_blank,
+          color: const Color(0xFFA855F7),
+          enabled: can5050,
+          size: size,
+          compact: compact,
+          rh: rh,
+          semanticLabel: '50/50',
+          onTap: () {
+            setState(() {
+              _wildcard5050Active = true;
+              _fourOptions = _generate4Options(currentQuestion);
+              _selectedOption = null;
+              _answerSeconds = 30;
+            });
+            _fs.useWildcard5050(widget.gameId, widget.userName);
+          },
+        ),
+        SizedBox(width: gap),
+        _buildWildcardButton(
+          icon: Icons.preview,
+          color: const Color(0xFFF5B400),
+          enabled: canSecondChance,
+          size: size,
+          compact: compact,
+          rh: rh,
+          semanticLabel: '2ª',
+          onTap: () {
+            setState(() {
+              _wildcardSecondChanceActive = true;
+            });
+            _fs.useWildcardSecondChance(widget.gameId, widget.userName);
+            _showPointsPreview(
+              _selectedValue,
+              currentQuestion.correctValue.toDouble(),
+              currentQuestion.variant.toDouble(),
+              localizedQuestionUnit(currentQuestion.units, _currentLang),
+            );
+          },
+        ),
+        SizedBox(width: gap),
+        _buildWildcardButton(
+          icon: Icons.skip_next,
+          color: const Color(0xFF14B8A6),
+          enabled: canSkip,
+          size: size,
+          compact: compact,
+          rh: rh,
+          semanticLabel: Translations.getText('skip_question', _currentLang),
+          onTap: () {
+            setState(() {
+              _wildcardSkipActive = true;
+            });
+            _fs.useWildcardSkip(widget.gameId, widget.userName);
+            _showCategorySelector(currentIndex, currentOrder);
+          },
+        ),
+      ],
+    );
+  }
 
-    return Padding(
-      padding: compact
-          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
-          : rh.padding(horizontal: 24, vertical: 10),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: can5050
-                      ? () {
-                          setState(() {
-                            _wildcard5050Active = true;
-                            _fourOptions = _generate4Options(currentQuestion);
-                            _selectedOption = null;
-                            _answerSeconds = 30;
-                          });
-                          _fs.useWildcard5050(widget.gameId, widget.userName);
-                        }
-                      : null,
-                  icon: Icon(
-                    Icons.check_box_outline_blank,
-                    size: iconSize,
-                  ),
-                  label: Text(
-                    "50/50",
-                    style: TextStyle(
-                      fontSize: labelSize,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: can5050 ? Colors.purple : Colors.grey,
-                    foregroundColor: Colors.white,
-                    minimumSize: Size(0, buttonMinHeight),
-                    padding: buttonPadding,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(rh.scale(12)),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: canSecondChance
-                      ? () {
-                          setState(() {
-                            _wildcardSecondChanceActive = true;
-                          });
-                          _fs.useWildcardSecondChance(
-                            widget.gameId,
-                            widget.userName,
-                          );
-                          _showPointsPreview(
-                            _selectedValue,
-                            currentQuestion.correctValue.toDouble(),
-                            currentQuestion.variant.toDouble(),
-                            currentQuestion.units,
-                          );
-                        }
-                      : null,
-                  icon: Icon(Icons.preview, size: iconSize),
-                  label: Text(
-                    "2ª",
-                    style: TextStyle(
-                      fontSize: labelSize,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: canSecondChance
-                        ? Colors.amber
-                        : Colors.grey,
-                    foregroundColor: Colors.white,
-                    minimumSize: Size(0, buttonMinHeight),
-                    padding: buttonPadding,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(rh.scale(12)),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: gap),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: canSkip
-                  ? () {
-                      setState(() {
-                        _wildcardSkipActive = true;
-                      });
-                      _fs.useWildcardSkip(widget.gameId, widget.userName);
-                      _showCategorySelector(currentIndex, currentOrder);
-                    }
-                  : null,
-              icon: Icon(Icons.skip_next, size: iconSize),
-              label: Text(
-                Translations.getText('skip_question', _currentLang),
-                style: TextStyle(
-                  fontSize: labelSize,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: canSkip ? Colors.teal : Colors.grey,
-                foregroundColor: Colors.white,
-                minimumSize: Size(0, buttonMinHeight),
-                padding: buttonPadding,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(rh.scale(12)),
-                ),
-              ),
+  Widget _buildWildcardButton({
+    required IconData icon,
+    required Color color,
+    required bool enabled,
+    required double size,
+    required bool compact,
+    required ResponsiveHelper rh,
+    required String semanticLabel,
+    required VoidCallback onTap,
+  }) {
+    final Color borderColor = enabled
+        ? color.withValues(alpha: 0.85)
+        : Colors.white.withValues(alpha: 0.12);
+    final Color backgroundColor = enabled
+        ? color.withValues(alpha: 0.14)
+        : Colors.white.withValues(alpha: 0.04);
+    final Color iconColor = enabled
+        ? color
+        : Colors.white.withValues(alpha: 0.25);
+    final double radius = rh.scale(compact ? 12 : 14);
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: semanticLabel,
+      child: Material(
+        color: backgroundColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(color: borderColor, width: 1.5),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              icon,
+              color: iconColor,
+              size: rh.scale(compact ? 20 : 22),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1140,7 +1099,7 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                 ),
                 title: Text(
-                  "${_formatValue(value)} ${q.units}",
+                  "${_formatValue(value)} ${localizedQuestionUnit(q.units, _currentLang)}",
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: rh.fontSize(compact ? 16 : 20),
@@ -1177,149 +1136,174 @@ class _GameScreenState extends State<GameScreen> {
           child: Scaffold(
             backgroundColor: const Color(0xFF0F1219),
             extendBodyBehindAppBar: true,
-          appBar: AppBar(
-            title: Image.asset(
-              'assets/logo.png',
-              height: rh.scale(40),
-              fit: BoxFit.contain,
-            ),
-            centerTitle: true,
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            surfaceTintColor: Colors.transparent,
-            automaticallyImplyLeading: false,
-          ),
-          body: Container(
-            width: double.infinity,
-            height: double.infinity,
-            decoration: const BoxDecoration(
-              color: Color(0xFF0F1219),
-              image: DecorationImage(
-                image: AssetImage('assets/zenba_pattern.png'),
-                repeat: ImageRepeat.repeat,
-                scale: 2.0,
-                opacity: 0.05,
+            appBar: AppBar(
+              title: Image.asset(
+                'assets/logo.png',
+                height: rh.scale(40),
+                fit: BoxFit.contain,
               ),
+              centerTitle: true,
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              surfaceTintColor: Colors.transparent,
+              automaticallyImplyLeading: false,
             ),
-            child: StreamBuilder<DocumentSnapshot>(
-              stream: _gameStream,
-              builder: (context, gameSnap) {
-                if (gameSnap.connectionState == ConnectionState.waiting) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: Colors.cyanAccent),
-                  );
-                }
-                if (!gameSnap.hasData || !gameSnap.data!.exists) {
-                  return _buildGameUnavailable(rh);
-                }
-
-                final gameData = gameSnap.data!.data() as Map<String, dynamic>;
-                _hostName = (gameData['creator'] ?? '').toString();
-                _isHost = _hostName == widget.userName;
-                if (gameData['status'] == 'finished') {
-                  if (!_isFinished) {
-                    _handleGameFinished();
+            body: Container(
+              width: double.infinity,
+              height: double.infinity,
+              decoration: const BoxDecoration(
+                color: Color(0xFF0F1219),
+                image: DecorationImage(
+                  image: AssetImage('assets/zenba_pattern.png'),
+                  repeat: ImageRepeat.repeat,
+                  scale: 2.0,
+                  opacity: 0.05,
+                ),
+              ),
+              child: StreamBuilder<DocumentSnapshot>(
+                stream: _gameStream,
+                builder: (context, gameSnap) {
+                  if (gameSnap.connectionState == ConnectionState.waiting) {
+                    return const Center(
+                      child: CircularProgressIndicator(
+                        color: Colors.cyanAccent,
+                      ),
+                    );
                   }
-                  return _buildLeaderboardView(
-                    context,
-                    Translations.getText('game_final_results', _currentLang),
-                    gameData,
-                    rh,
-                  );
-                }
+                  if (!gameSnap.hasData || !gameSnap.data!.exists) {
+                    return _buildGameUnavailable(rh);
+                  }
 
-                final int currentIndex = gameData['currentQuestionIndex'] ?? -1;
-                final List<dynamic> order = gameData['questionOrder'] ?? [];
-                final Timestamp? serverTs = gameData['nextQuestionAt'];
-
-                if (serverTs != null && serverTs != _lastTimestamp) {
-                  _lastTimestamp = serverTs;
-                  Future.microtask(
-                    () => _startLocalCountdown(currentIndex, order.length),
-                  );
-                } else if (serverTs == null) {
-                  _lastTimestamp = null;
-                }
-
-                if (currentIndex == -1) {
-                  return _buildLeaderboardView(
-                    context,
-                    Translations.getText('game_prep', _currentLang),
-                    gameData,
-                    rh,
-                  );
-                }
-
-                final int questionIndex =
-                    _skippedQuestionIndex ?? order[currentIndex];
-                final Question currentQuestion = localQuestions[questionIndex];
-                _generateRandomWheel(currentQuestion, currentIndex);
-
-                final Map<int, Map<String, dynamic>> categoryConfig = {
-                  0: {
-                    "text": Translations.getText('cat_general', _currentLang),
-                    "color": Colors.orange,
-                  },
-                  1: {
-                    "text": Translations.getText('cat_world', _currentLang),
-                    "color": Colors.green,
-                  },
-                  2: {
-                    "text": Translations.getText('cat_entert', _currentLang),
-                    "color": Colors.blue,
-                  },
-                  3: {
-                    "text": Translations.getText('cat_sports', _currentLang),
-                    "color": Colors.red,
-                  },
-                };
-
-                final category =
-                    categoryConfig[currentQuestion.category] ??
-                    {"text": "Otros", "color": Colors.grey};
-
-                return StreamBuilder<DocumentSnapshot>(
-                  stream: _myPlayerStream,
-                  builder: (context, playerSnap) {
-                    if (playerSnap.connectionState == ConnectionState.waiting) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: Colors.cyanAccent,
-                        ),
-                      );
+                  final gameData =
+                      gameSnap.data!.data() as Map<String, dynamic>;
+                  _hostName = (gameData['creator'] ?? '').toString();
+                  _isHost = _hostName == widget.userName;
+                  final String winCondition =
+                      (gameData['winCondition'] as String?) ?? 'questions';
+                  final int targetPoints =
+                      (gameData['targetPoints'] as num?)?.toInt() ?? 0;
+                  if (gameData['status'] == 'finished') {
+                    if (!_isFinished) {
+                      _handleGameFinished();
                     }
-                    if (!playerSnap.hasData || !playerSnap.data!.exists) {
-                      return _buildKickedScreen(rh);
-                    }
-
-                    final playerData =
-                        playerSnap.data!.data() as Map<String, dynamic>;
-                    final bool hasAnswered =
-                        (playerData['lastAnsweredIndex'] ?? -1) == currentIndex;
-
-                    if (_localSeconds > 0 || hasAnswered || serverTs != null) {
-                      _answerTimer?.cancel();
-                      return _buildLeaderboardView(
-                        context,
-                        Translations.getText('game_ranking', _currentLang),
-                        gameData,
-                        rh,
-                      );
-                    }
-
-                    return _buildQuestionView(
-                      currentQuestion,
-                      currentIndex,
-                      order,
-                      category,
-                      playerData,
+                    return _buildLeaderboardView(
+                      context,
+                      Translations.getText('game_final_results', _currentLang),
+                      gameData,
                       rh,
                     );
-                  },
-                );
-              },
+                  }
+
+                  final int currentIndex =
+                      gameData['currentQuestionIndex'] ?? -1;
+                  final List<dynamic> order = gameData['questionOrder'] ?? [];
+                  final Timestamp? serverTs = gameData['nextQuestionAt'];
+
+                  if (serverTs != null && serverTs != _lastTimestamp) {
+                    _lastTimestamp = serverTs;
+                    Future.microtask(
+                      () => _startLocalCountdown(currentIndex, order.length),
+                    );
+                  } else if (serverTs == null) {
+                    _lastTimestamp = null;
+                  }
+
+                  if (currentIndex == -1) {
+                    return _buildLeaderboardView(
+                      context,
+                      Translations.getText('game_prep', _currentLang),
+                      gameData,
+                      rh,
+                    );
+                  }
+
+                  final int? activeSkippedIndex =
+                      _skippedForQuestionIndex == currentIndex
+                      ? _skippedQuestionIndex
+                      : null;
+                  final int questionIndex =
+                      activeSkippedIndex ??
+                      (order[currentIndex] as num).toInt();
+                  final Question currentQuestion =
+                      localQuestions[questionIndex];
+                  _generateRandomWheel(
+                    currentQuestion,
+                    currentIndex,
+                    questionIndex,
+                  );
+
+                  final Map<int, Map<String, dynamic>> categoryConfig = {
+                    0: {
+                      "text": Translations.getText('cat_general', _currentLang),
+                      "color": const Color(0xFFF5A623),
+                    },
+                    1: {
+                      "text": Translations.getText('cat_world', _currentLang),
+                      "color": const Color(0xFF5BDB8C),
+                    },
+                    2: {
+                      "text": Translations.getText('cat_entert', _currentLang),
+                      "color": const Color(0xFF4EA8FF),
+                    },
+                    3: {
+                      "text": Translations.getText('cat_sports', _currentLang),
+                      "color": const Color(0xFFFF6B6B),
+                    },
+                  };
+
+                  final category =
+                      categoryConfig[currentQuestion.category] ??
+                      {"text": "Otros", "color": Colors.grey};
+
+                  return StreamBuilder<DocumentSnapshot>(
+                    stream: _myPlayerStream,
+                    builder: (context, playerSnap) {
+                      if (playerSnap.connectionState ==
+                          ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            color: Colors.cyanAccent,
+                          ),
+                        );
+                      }
+                      if (!playerSnap.hasData || !playerSnap.data!.exists) {
+                        return _buildKickedScreen(rh);
+                      }
+
+                      final playerData =
+                          playerSnap.data!.data() as Map<String, dynamic>;
+                      final bool hasAnswered =
+                          (playerData['lastAnsweredIndex'] ?? -1) ==
+                          currentIndex;
+
+                      if (_localSeconds > 0 ||
+                          hasAnswered ||
+                          serverTs != null) {
+                        _answerTimer?.cancel();
+                        return _buildLeaderboardView(
+                          context,
+                          Translations.getText('game_ranking', _currentLang),
+                          gameData,
+                          rh,
+                        );
+                      }
+
+                      return _buildQuestionView(
+                        currentQuestion,
+                        currentIndex,
+                        order,
+                        category,
+                        playerData,
+                        rh,
+                        questionIndex: questionIndex,
+                        winCondition: winCondition,
+                        targetPoints: targetPoints,
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
           ),
         );
       },
@@ -1419,21 +1403,21 @@ class _GameScreenState extends State<GameScreen> {
   }) {
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : rh.scale(16),
-        vertical: compact ? 4 : rh.scale(6),
+        horizontal: compact ? 14 : 18,
+        vertical: compact ? 5 : 7,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(rh.scale(20)),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: color.withValues(alpha: 0.7), width: 1.5),
       ),
       child: Text(
         text,
         style: TextStyle(
-          color: color,
-          fontSize: rh.fontSize(compact ? 10 : 12),
-          fontWeight: FontWeight.bold,
-          letterSpacing: compact ? 0.6 : 1.2,
+          color: Color.lerp(color, Colors.white, 0.25),
+          fontSize: rh.fontSize(compact ? 11 : 13),
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.8,
         ),
       ),
     );
@@ -1443,29 +1427,32 @@ class _GameScreenState extends State<GameScreen> {
     Question currentQuestion,
     ResponsiveHelper rh, {
     required bool compact,
+    required String questionText,
   }) {
     final double progress = ((20 - _answerSeconds) / 20)
         .clamp(0.0, 1.0)
         .toDouble();
     final Color timerColor = _answerSeconds > 5
-        ? Colors.cyanAccent
+        ? const Color(0xFF2CC7C2)
         : Colors.redAccent;
     final double questionFontSize = rh.fontSize(
       compact
-          ? (currentQuestion.text.length > 70 ? 13 : 15)
-          : (currentQuestion.text.length > 80 ? 17 : 20),
+          ? (questionText.length > 70 ? 14 : 16)
+          : (questionText.length > 80 ? 17 : 19),
     );
+    final double timerSize = compact ? 46.0 : 56.0;
     final Widget timer = SizedBox(
-      width: compact ? 44.0 : rh.scale(62),
-      height: compact ? 44.0 : rh.scale(62),
+      width: timerSize,
+      height: timerSize,
       child: Stack(
         alignment: Alignment.center,
         children: [
           SizedBox.expand(
             child: CircularProgressIndicator(
               value: progress,
-              strokeWidth: compact ? 4 : 6,
-              backgroundColor: Colors.white10,
+              strokeWidth: compact ? 4.0 : 5.0,
+              strokeCap: StrokeCap.round,
+              backgroundColor: Colors.white.withValues(alpha: 0.1),
               valueColor: AlwaysStoppedAnimation<Color>(timerColor),
             ),
           ),
@@ -1473,55 +1460,56 @@ class _GameScreenState extends State<GameScreen> {
             "$_answerSeconds",
             style: TextStyle(
               color: Colors.white,
-              fontWeight: FontWeight.w900,
-              fontSize: rh.fontSize(compact ? 15 : 21),
+              fontWeight: FontWeight.w800,
+              fontSize: rh.fontSize(compact ? 16 : 20),
             ),
           ),
         ],
       ),
     );
-    final Widget questionText = Text(
-      currentQuestion.text.toUpperCase(),
-      textAlign: compact ? TextAlign.left : TextAlign.center,
-      style: TextStyle(
-        fontSize: questionFontSize,
-        fontWeight: FontWeight.w800,
-        color: Colors.white,
-        height: compact ? 1.2 : 1.3,
-      ),
-    );
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(compact ? 12.0 : rh.scale(20)),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 14 : 18,
+        vertical: compact ? 12 : 16,
+      ),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Colors.white.withValues(alpha: 0.12),
-            Colors.white.withValues(alpha: 0.04),
+            const Color(0xFF1B222C).withValues(alpha: 0.88),
+            const Color(0xFF141B23).withValues(alpha: 0.78),
           ],
         ),
-        borderRadius: BorderRadius.circular(rh.scale(compact ? 18 : 24)),
-        border: Border.all(color: Colors.white10),
+        borderRadius: BorderRadius.circular(rh.scale(compact ? 20 : 24)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
-      child: compact
-          ? Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                timer,
-                const SizedBox(width: 10),
-                Expanded(child: questionText),
-              ],
-            )
-          : Column(
-              children: [
-                timer,
-                SizedBox(height: rh.spacing(14)),
-                questionText,
-              ],
+      child: Column(
+        children: [
+          timer,
+          SizedBox(height: compact ? 12 : 16),
+          Text(
+            questionText.toUpperCase(),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: questionFontSize,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              height: compact ? 1.25 : 1.3,
+              letterSpacing: 0.2,
             ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1531,18 +1519,31 @@ class _GameScreenState extends State<GameScreen> {
     List<dynamic> order,
     Map<String, dynamic> category,
     Map<String, dynamic> playerData,
-    ResponsiveHelper rh,
-  ) {
+    ResponsiveHelper rh, {
+    required int questionIndex,
+    required String winCondition,
+    required int targetPoints,
+  }) {
+    final String questionText = localizedQuestionText(
+      questionIndex,
+      currentQuestion.text,
+      _currentLang,
+    );
     return SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {
           final bool compact =
               constraints.maxHeight < 640 || constraints.maxWidth < 360;
-          final double horizontalPadding = compact ? 12 : rh.scale(24);
-          final double confirmHeight = compact
-              ? 48.0
-              : rh.scale(58).clamp(52.0, 62.0).toDouble();
+          final double horizontalPadding = compact ? 12 : 16;
+          final double confirmHeight = compact ? 48.0 : 56.0;
           final Color categoryColor = category["color"] as Color;
+          final String leftChipText =
+              winCondition == 'points' && targetPoints > 0
+              ? Translations.getText(
+                  'game_target_short',
+                  _currentLang,
+                ).replaceAll('{points}', '$targetPoints')
+              : '${currentIndex + 1}/${order.length}';
 
           return Column(
             children: [
@@ -1551,20 +1552,15 @@ class _GameScreenState extends State<GameScreen> {
                   padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
                   child: Column(
                     children: [
-                      SizedBox(height: compact ? 4 : rh.spacing(8)),
+                      SizedBox(height: compact ? 4 : 8),
                       Wrap(
                         alignment: WrapAlignment.center,
-                        spacing: rh.spacing(compact ? 6 : 8),
-                        runSpacing: compact ? 4 : 6,
+                        spacing: compact ? 8 : 10,
+                        runSpacing: 6,
                         children: [
                           _buildChip(
-                            Translations.getText(
-                                  'game_question_count',
-                                  _currentLang,
-                                )
-                                .replaceAll('{curr}', '${currentIndex + 1}')
-                                .replaceAll('{total}', '${order.length}'),
-                            color: Colors.cyanAccent,
+                            leftChipText,
+                            color: const Color(0xFF2CC7C2),
                             compact: compact,
                             rh: rh,
                           ),
@@ -1576,13 +1572,14 @@ class _GameScreenState extends State<GameScreen> {
                           ),
                         ],
                       ),
-                      SizedBox(height: compact ? 6 : rh.spacing(14)),
+                      SizedBox(height: compact ? 8 : 14),
                       _buildQuestionCard(
                         currentQuestion,
                         rh,
                         compact: compact,
+                        questionText: questionText,
                       ),
-                      SizedBox(height: compact ? 6 : rh.spacing(12)),
+                      SizedBox(height: compact ? 8 : 12),
                       _buildWildcardButtons(
                         playerData,
                         currentQuestion,
@@ -1591,7 +1588,7 @@ class _GameScreenState extends State<GameScreen> {
                         rh,
                         compact: compact,
                       ),
-                      SizedBox(height: compact ? 4 : rh.spacing(8)),
+                      SizedBox(height: compact ? 2 : 4),
                       Expanded(
                         child: _wildcard5050Active && _fourOptions.isNotEmpty
                             ? _build4OptionsView(
@@ -1615,19 +1612,23 @@ class _GameScreenState extends State<GameScreen> {
                 padding: EdgeInsets.only(
                   left: horizontalPadding,
                   right: horizontalPadding,
-                  top: compact ? 4 : rh.spacing(8),
-                  bottom: compact ? 6 : rh.spacing(14),
+                  top: compact ? 4 : 10,
+                  bottom: compact ? 6 : 12,
                 ),
                 child: SizedBox(
                   height: confirmHeight,
                   width: double.infinity,
                   child: Container(
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(rh.scale(20)),
+                      borderRadius: BorderRadius.circular(
+                        rh.scale(compact ? 22 : 26),
+                      ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.orange.shade900.withValues(alpha: 0.3),
-                          blurRadius: compact ? 12 : 20,
+                          color: const Color(
+                            0xFFF57C00,
+                          ).withValues(alpha: 0.32),
+                          blurRadius: 18,
                           offset: const Offset(0, 6),
                         ),
                       ],
@@ -1635,13 +1636,16 @@ class _GameScreenState extends State<GameScreen> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 10 : 16,
+                          horizontal: compact ? 12 : 16,
                         ),
-                        backgroundColor: Colors.orange.shade700,
-                        disabledBackgroundColor: Colors.orange.shade900
-                            .withValues(alpha: 0.5),
+                        backgroundColor: const Color(0xFFF57C00),
+                        disabledBackgroundColor: const Color(
+                          0xFFB35C00,
+                        ).withValues(alpha: 0.6),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(rh.scale(20)),
+                          borderRadius: BorderRadius.circular(
+                            rh.scale(compact ? 22 : 26),
+                          ),
                         ),
                         elevation: 0,
                       ),
@@ -1658,13 +1662,13 @@ class _GameScreenState extends State<GameScreen> {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${currentQuestion.units.toUpperCase()}",
+                            "${Translations.getText('game_confirm_btn', _currentLang)} ${_formatValue(_selectedValue)} ${localizedQuestionUnit(currentQuestion.units, _currentLang).toUpperCase()}",
                             maxLines: 1,
                             style: TextStyle(
                               fontSize: rh.fontSize(compact ? 16 : 18),
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w800,
                               color: Colors.white,
-                              letterSpacing: 1,
+                              letterSpacing: 0.8,
                             ),
                           ),
                         ),
@@ -1680,6 +1684,72 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  void _onWheelSelected(int index) {
+    if (index < 0 || index >= _currentWheelValues.length) return;
+    if (index == _selectedWheelIndex) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedWheelIndex = index;
+      _selectedValue = _currentWheelValues[index];
+    });
+  }
+
+  void _snapWheelTo(int index) {
+    if (index < 0 || index >= _currentWheelValues.length) return;
+    if (index == _selectedWheelIndex) return;
+    final controller = _scrollController;
+    if (controller != null && controller.hasClients) {
+      controller.animateToItem(
+        index,
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOut,
+      );
+    } else {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _selectedWheelIndex = index;
+        _selectedValue = _currentWheelValues[index];
+      });
+    }
+  }
+
+  Widget _buildWheelItem(int index, {required double fontSize}) {
+    final bool isSelected = index == _selectedWheelIndex;
+    final int distance = (index - _selectedWheelIndex).abs();
+    final double opacity = isSelected
+        ? 0.0
+        : distance == 1
+        ? 0.78
+        : distance == 2
+        ? 0.5
+        : 0.28;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: isSelected ? null : () => _snapWheelTo(index),
+      child: Opacity(
+        opacity: opacity,
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                _formatValue(_currentWheelValues[index]),
+                style: TextStyle(
+                  color: const Color(0xFF93A8B1),
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w600,
+                  height: 1.0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildWheelView(
     Question currentQuestion,
     ResponsiveHelper rh, {
@@ -1688,109 +1758,122 @@ class _GameScreenState extends State<GameScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final double availableHeight = constraints.maxHeight;
-        final double wheelHeight = availableHeight > 280.0
-            ? 280.0
+        final double availableWidth = constraints.maxWidth;
+        final double maxTrackHeight = compact ? 240.0 : 310.0;
+        final double trackHeight = availableHeight > maxTrackHeight
+            ? maxTrackHeight
             : availableHeight;
-        final double itemExtent = (wheelHeight / 3)
-            .clamp(24.0, compact ? 62.0 : 75.0)
+        if (trackHeight <= 0) return const SizedBox.shrink();
+
+        final double itemExtent = trackHeight / 5.0;
+        final double trackWidth = (availableWidth * (compact ? 0.25 : 0.28))
+            .clamp(compact ? 72.0 : 92.0, compact ? 96.0 : 120.0)
             .toDouble();
-        final double selectedFontSize = (itemExtent * 0.6)
-            .clamp(16.0, 40.0)
+        final double pillWidth = availableWidth * 0.82;
+        final double pillHeight = (itemExtent * 1.12)
+            .clamp(compact ? 38.0 : 52.0, compact ? 54.0 : 68.0)
             .toDouble();
-        final double otherFontSize = (selectedFontSize * 0.62)
-            .clamp(12.0, 26.0)
+        final double selectedFontSize = (pillHeight * 0.67)
+            .clamp(compact ? 24.0 : 36.0, compact ? 34.0 : 46.0)
+            .toDouble();
+        final double neighborFontSize = (selectedFontSize * 0.52)
+            .clamp(compact ? 12.0 : 18.0, compact ? 17.0 : 24.0)
             .toDouble();
 
-        return Align(
-          alignment: Alignment.topCenter,
-          child: Container(
-            height: wheelHeight,
+        return Center(
+          child: SizedBox(
+            height: trackHeight,
             width: double.infinity,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(
-                rh.scale(compact ? 20 : 28),
-              ),
-              gradient: LinearGradient(
-                colors: [
-                  Colors.black.withValues(alpha: 0.3),
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.3),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Container(
-                  height: itemExtent,
-                  width: double.infinity,
-                  margin: EdgeInsets.symmetric(
-                    horizontal: compact ? 12 : rh.scale(20),
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(
-                      rh.scale(compact ? 12 : 15),
-                    ),
-                    border: Border.symmetric(
-                      horizontal: BorderSide(
-                        color: Colors.cyanAccent.withValues(alpha: 0.3),
+                SizedBox(
+                  width: trackWidth,
+                  height: trackHeight,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(trackWidth * 0.42),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xE61A2C35), Color(0xE6101C24)],
+                      ),
+                      border: Border.all(
+                        color: const Color(0xFF2CC7C2).withValues(alpha: 0.55),
                         width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 18,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(trackWidth * 0.42),
+                      child: ShaderMask(
+                        blendMode: BlendMode.dstIn,
+                        shaderCallback: (Rect bounds) => LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: const [
+                            Colors.transparent,
+                            Colors.black,
+                            Colors.black,
+                            Colors.transparent,
+                          ],
+                          stops: const [0.0, 0.12, 0.88, 1.0],
+                        ).createShader(bounds),
+                        child: ListWheelScrollView.useDelegate(
+                          controller: _scrollController,
+                          itemExtent: itemExtent,
+                          perspective: 0.002,
+                          diameterRatio: 1.4,
+                          physics: const FixedExtentScrollPhysics(),
+                          onSelectedItemChanged: _onWheelSelected,
+                          childDelegate: ListWheelChildBuilderDelegate(
+                            childCount: _currentWheelValues.length,
+                            builder: (context, index) => _buildWheelItem(
+                              index,
+                              fontSize: neighborFontSize,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-                Positioned.fill(
-                  child: ListWheelScrollView.useDelegate(
-                    controller: _scrollController,
-                    itemExtent: itemExtent,
-                    perspective: 0.006,
-                    diameterRatio: 1.5,
-                    physics: const FixedExtentScrollPhysics(),
-                    onSelectedItemChanged: (index) {
-                      if (index >= 0 && index < _currentWheelValues.length) {
-                        setState(
-                          () => _selectedValue = _currentWheelValues[index],
-                        );
-                      }
-                    },
-                    childDelegate: ListWheelChildBuilderDelegate(
-                      childCount: _currentWheelValues.length,
-                      builder: (context, index) {
-                        bool isSelected =
-                            _selectedValue == _currentWheelValues[index];
-                        return AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 200),
+                Container(
+                  width: pillWidth,
+                  height: pillHeight,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF12B5AC),
+                    borderRadius: BorderRadius.circular(pillHeight / 2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF12B5AC).withValues(alpha: 0.28),
+                        blurRadius: 18,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          _formatValue(_selectedValue),
                           style: TextStyle(
-                            fontSize: isSelected
-                                ? selectedFontSize
-                                : otherFontSize,
-                            fontWeight: isSelected
-                                ? FontWeight.w900
-                                : FontWeight.w400,
-                            color: isSelected
-                                ? Colors.pinkAccent
-                                : Colors.white24,
-                            shadows: isSelected
-                                ? [
-                                    Shadow(
-                                      color: Colors.pinkAccent.withValues(
-                                        alpha: 0.5,
-                                      ),
-                                      blurRadius: 15,
-                                    ),
-                                  ]
-                                : [],
+                            color: Colors.white,
+                            fontSize: selectedFontSize,
+                            fontWeight: FontWeight.w900,
+                            height: 1.0,
+                            letterSpacing: 0.5,
                           ),
-                          child: Center(
-                            child: Text(
-                              _formatValue(_currentWheelValues[index]),
-                            ),
-                          ),
-                        );
-                      },
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1810,6 +1893,9 @@ class _GameScreenState extends State<GameScreen> {
   ) {
     final int currentIndex = gameData['currentQuestionIndex'] ?? -1;
     final List<dynamic> order = gameData['questionOrder'] ?? [];
+    final bool isPointsMode =
+        ((gameData['winCondition'] as String?) ?? 'questions') == 'points';
+    final int targetPoints = (gameData['targetPoints'] as num?)?.toInt() ?? 0;
 
     return SafeArea(
       child: Column(
@@ -1859,12 +1945,17 @@ class _GameScreenState extends State<GameScreen> {
                       ),
                       if (gameData['status'] != 'finished')
                         Text(
-                          Translations.getText(
-                                'game_question_count',
-                                _currentLang,
-                              )
-                              .replaceAll('{curr}', '${currentIndex + 1}')
-                              .replaceAll('{total}', '${order.length}'),
+                          isPointsMode && targetPoints > 0
+                              ? Translations.getText(
+                                  'game_target_score',
+                                  _currentLang,
+                                ).replaceAll('{points}', '$targetPoints')
+                              : Translations.getText(
+                                      'game_question_count',
+                                      _currentLang,
+                                    )
+                                    .replaceAll('{curr}', '${currentIndex + 1}')
+                                    .replaceAll('{total}', '${order.length}'),
                           style: TextStyle(
                             fontSize: rh.fontSize(14),
                             color: Colors.white38,
@@ -1928,30 +2019,41 @@ class _GameScreenState extends State<GameScreen> {
                           currentIndex,
                     );
 
-                bool isLastQuestion = (currentIndex + 1 == order.length);
+                bool isLastQuestion = (currentIndex + 1 >= order.length);
+                bool reachedTarget = false;
+                if (isPointsMode && targetPoints > 0) {
+                  reachedTarget = players.any((doc) {
+                    final score =
+                        ((doc.data() as Map<String, dynamic>)['score'] as num?)
+                            ?.toInt() ??
+                        0;
+                    return score >= targetPoints;
+                  });
+                }
+                bool gameShouldEnd = isLastQuestion || reachedTarget;
                 bool hasTie = false;
 
                 if (players.length >= 2) {
                   int score1 =
-                      (players[0].data() as Map<String, dynamic>)['score'] ?? 0;
+                      ((players[0].data() as Map<String, dynamic>)['score']
+                              as num?)
+                          ?.toInt() ??
+                      0;
                   int score2 =
-                      (players[1].data() as Map<String, dynamic>)['score'] ?? 0;
+                      ((players[1].data() as Map<String, dynamic>)['score']
+                              as num?)
+                          ?.toInt() ??
+                      0;
                   if (score1 == score2 && score1 > 0) hasTie = true;
                 }
 
                 if (_isHost &&
                     allAnswered &&
-                    isLastQuestion &&
+                    gameShouldEnd &&
                     !hasTie &&
                     _localSeconds == 0 &&
                     gameData['nextQuestionAt'] == null) {
-                  Future.microtask(
-                    () => _fs.nextQuestion(
-                      widget.gameId,
-                      currentIndex + 1,
-                      order.length,
-                    ),
-                  );
+                  Future.microtask(() => _fs.finishGame(widget.gameId));
                 }
 
                 return Column(
@@ -2039,8 +2141,7 @@ class _GameScreenState extends State<GameScreen> {
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (_isHost &&
-                                      pId != widget.userName) ...[
+                                  if (_isHost && pId != widget.userName) ...[
                                     SizedBox(width: rh.spacing(8)),
                                     IconButton(
                                       icon: Icon(
@@ -2071,7 +2172,7 @@ class _GameScreenState extends State<GameScreen> {
                       currentIndex,
                       order,
                       allAnswered,
-                      isLastQuestion,
+                      gameShouldEnd,
                       hasTie,
                       rh,
                     ),
@@ -2090,7 +2191,7 @@ class _GameScreenState extends State<GameScreen> {
     int currentIndex,
     List<dynamic> order,
     bool allAnswered,
-    bool isLastQuestion,
+    bool gameShouldEnd,
     bool hasTie,
     ResponsiveHelper rh,
   ) {
@@ -2104,7 +2205,7 @@ class _GameScreenState extends State<GameScreen> {
               gameData['nextQuestionAt'] == null)
             Column(
               children: [
-                if (allAnswered && isLastQuestion && hasTie) ...[
+                if (allAnswered && gameShouldEnd && hasTie) ...[
                   Text(
                     Translations.getText('game_tie', _currentLang),
                     style: TextStyle(
@@ -2137,11 +2238,7 @@ class _GameScreenState extends State<GameScreen> {
                       SizedBox(width: rh.spacing(10)),
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: () => _fs.nextQuestion(
-                            widget.gameId,
-                            currentIndex + 1,
-                            order.length,
-                          ),
+                          onPressed: () => _fs.finishGame(widget.gameId),
                           style: ElevatedButton.styleFrom(
                             foregroundColor: Colors.white,
                             backgroundColor: Colors.redAccent,
@@ -2159,7 +2256,7 @@ class _GameScreenState extends State<GameScreen> {
                     ],
                   ),
                 ] else if (currentIndex == -1 ||
-                    (allAnswered && !isLastQuestion))
+                    (allAnswered && !gameShouldEnd))
                   SizedBox(
                     width: double.infinity,
                     height: rh.scale(60),
